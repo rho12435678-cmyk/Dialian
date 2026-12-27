@@ -16,7 +16,8 @@ from ddh.activity import repair_activity, FORUM_KEYS
 from ddh import __version__
 from ddh.announcements import protect_announcement_channels
 from ddh.backups import backup, restore_dry_run, verify_snapshot
-from ddh.blueprint import CATEGORIES, CHANNELS, FIELDS, overwrites
+from ddh.directory import PUBLIC, split_commands
+from ddh.blueprint import STUDIO_KEY, CATEGORIES, CHANNELS, FIELDS, overwrites
 from ddh.bot import DDHCommands, Dialian
 from ddh.cleanup import cleanup_legacy
 from ddh.content import (GUIDE_VERSION, guide, publish_guide, publish_panels,
@@ -49,7 +50,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         # These fixtures represent an installation after the requested copy rollout,
         # with this edition's optional announcement explicitly paused.
         await self.bot.store.set(self.guild.id, 'requested-copy:1.4.0', True)
-        await self.bot.store.set(self.guild.id, 'release:1.6.0:enabled', False)
+        await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, False)
         await provision(self.guild, self.bot.store, self.settings)
         await self.bot.store.set(self.guild.id, "setup_complete", True)
         await self.bot.store.set(self.guild.id, "setup_at", "2026-11-12T00:00:00+00:00")
@@ -303,7 +304,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         group = DDHCommands(self.bot)
         administrator = self.guild.member(83, [self.roles["admin"]], admin=True)
         interaction = SimpleNamespace(guild=self.guild, user=administrator)
-        for command in ("setup", "layout", "operator", "security", "panels", "verify", "notices", "updates", "cleanup", "visibility", "activity", "commissions", "logs"):
+        for command in ("setup", "security", "panels", "verify", "notices", "updates", "visibility", "activity", "commissions", "logs"):
             with self.subTest(command=command), self.assertRaises(UserError):
                 kwargs = {"member": self.member} if command == "verify" else {"enabled": True} if command in ("notices", "updates") else {}
                 await getattr(group, command).callback(group, interaction, **kwargs)
@@ -1011,6 +1012,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(guild=self.guild, user=SimpleNamespace(id=self.guild.owner_id),
                                       response=SimpleNamespace(defer=AsyncMock()))
         with patch("ddh.bot.reply", new_callable=AsyncMock):
+            await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
             await group.updates.callback(group, interaction, enabled=True)
         self.assertTrue(await publish_release(self.bot, self.guild))
         self.assertFalse(await publish_release(self.bot, self.guild))
@@ -1026,6 +1028,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", False)
     async def test_release_kill_switch_blocks_even_when_database_enabled_it(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         self.bot.release_sha = "d" * 40
         with patch("ddh.updates.channel_for", new_callable=AsyncMock) as lookup:
@@ -1063,6 +1066,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ticket.permissions_for(self.visitor).view_channel)
 
     async def test_update_release_announces_once_per_edition_with_member_ping(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         self.bot.release_sha = '1' * 40
         channel = await self.channel('updates')
@@ -1073,11 +1077,12 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(channel.messages), 1)
         member = (await roles_for(self.guild, self.bot.store))['member']
         self.assertEqual(channel.messages[0].content, member.mention)
-        self.assertTrue(channel.messages[0].embeds[0].description.startswith(member.mention))
+        self.assertNotIn(member.mention, channel.messages[0].embeds[0].description)
         self.assertEqual(send.call_args.kwargs['allowed_mentions'].to_dict(), {'parse': [], 'roles': [member.id]})
         self.assertNotIn(self.bot.release_sha, str(channel.messages[0].embeds[0].to_dict()))
 
     async def test_release_recovers_without_duplicate_when_db_save_fails(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         real_set = self.bot.store.set
         async def fail_record(guild_id, key, value):
@@ -1092,6 +1097,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_retires_old_signup_panel_preserving_actual_release_posts(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")
         card = discord.Embed(title="기존 업데이트 알림 신청")
@@ -1110,6 +1116,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_old_release_links_are_redacted_without_touching_other_notices(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")
         old = discord.Embed(
@@ -1137,6 +1144,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_bot_startup_posts_release_without_slash_command(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         self.bot.release_sha = "b" * 40
         with patch.object(self.bot, "get_guild", return_value=self.guild):
@@ -1148,6 +1156,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_update_waits_for_ping_permission_without_changing_member_perms(self):
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")
         denied = channel.overwrites_for(self.guild.me)
@@ -1470,9 +1479,14 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_slash_command_payloads_are_valid(self):
         group = DDHCommands(self.bot)
-        payload = group.to_dict(self.bot.tree)
-        self.assertEqual({c["name"] for c in payload["options"]}, {"setup", "plan", "panels", "notices", "updates", "status", "security", "cleanup", "check", "verify", "layout", "operator", "visibility", "activity", "commissions", "assign", "account", "account-remove", "account-send", "reviews", "review", "complete", "review-request", "close", "logs"})
-        self.assertLess(len(json.dumps(payload)), 10000)
+        public, management = split_commands(group)
+        self.assertEqual({c.name for c in public.commands}, PUBLIC)
+        self.assertEqual(len(PUBLIC), 9)
+        self.assertEqual({c.name for c in management.commands}, {"setup", "panels", "notices", "updates",
+            "security", "check", "verify", "visibility", "activity", "commissions", "reviews", "logs"})
+        for part in (public, management):
+            self.assertLess(len(json.dumps(part.to_dict(self.bot.tree))), 10000)
+            self.assertTrue(all(c.binding is group and c.parent is part for c in part.commands))
 
 
 class PureTests(unittest.TestCase):

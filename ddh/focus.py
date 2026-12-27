@@ -1,18 +1,25 @@
 """One explicit, owner-only transition of the existing DDH surfaces."""
+import re
 from copy import copy, deepcopy
 
 import discord
 from discord import app_commands
 
-from ddh.blueprint import CHANNELS, DESCRIPTION, FIELD_ROLE_NAMES, FIELDS, ORIGINAL_FIELD_ROLES
+from ddh.blueprint import (CHANNELS, DESCRIPTION, FIELD_COLOURS, FIELD_ROLE_NAMES, FIELDS,
+                           ORIGINAL_FIELD_ROLES, STUDIO_CATEGORIES, STUDIO_KEY)
 from ddh.channels import fetch_supported_channels
 from ddh.commissions import eligible_developer
 from ddh.server import UserError, require_guild
+from ddh.updates import RELEASE_NOTICES_KEY, RELEASE_SENT_KEY, publish_release
 from ddh.views import reply
 
-KEY = "owner:gfx-animation:v1"
+KEY = STUDIO_KEY
+PRIOR = "owner:gfx-animation:v1"
 REASON = "DDH 소유자 요청 · Roblox GFX와 애니메이션 분야 개편"
 OLD_TOPICS = {
+    "general": "Dial Dev Hub · Roblox 개발자 커뮤니티",
+    "ideas": "게임과 커뮤니티 아이디어: 제안 / 기대 효과 / 필요한 작업",
+    "updates": "DDH 새 버전 배포 시 자동 공지 · 멤버 역할 멘션",
     "guide": "DDH 소개 · 규칙 동의 · 개발자 등록 · 협업 안내",
     "support_panel": "Dial Dev Hub · Roblox 개발자 커뮤니티",
     "commission_panel": "작품 의뢰 신청 방법 · 가격 안내 · 개발자 선택 · 비공개 의뢰 접수",
@@ -22,7 +29,7 @@ OLD_TOPICS = {
     "portfolio": "개발자 전용 포트폴리오: 분야 태그 / 본인 작업 / 가격·의뢰 가능 여부 / 연락 방법. 회원은 댓글과 DM으로 문의 가능합니다.",
 }
 PANELS = {
-    "guide": "guide", "support_panel": "support",
+    "rules": "rules", "guide": "guide", "support_panel": "support",
     "commission_panel": "commission-hub", "verification": "verification",
 }
 
@@ -52,7 +59,7 @@ def focused_tags(channel, key):
     return tags if changed else None
 
 
-def focused_embed(card, pictures):
+def focused_embed(card, pictures, panel=None):
     """Edit only known old text. Keep live links, rules, buttons and footer."""
     replacements = {
         "Roblox 개발자가 작품을 공유하고, 게임 제작자가 필요한 개발자와 협업 파트너를 찾는 커뮤니티입니다.": DESCRIPTION,
@@ -67,6 +74,10 @@ def focused_embed(card, pictures):
     def updated(text):
         for old, new in replacements.items():
             text = text.replace(old, new)
+        if panel in ("verification", "rules"):
+            text = re.sub(r"계정 생성 후 [0-9]+일 이상", "계정 생성 후 5분 이상", text)
+            text = text.replace("**인증 전 확인**", "**규칙에 동의하면 아래 인증 버튼을 한 번 눌러 주세요.**")
+            text = text.replace("위 내용에 동의하면 아래 버튼을 눌러 주세요. 인증 후", "인증 후")
         return text
 
     data = deepcopy(card.to_dict())
@@ -131,11 +142,30 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
         if params and not state.get(f"{KEY}:{key}"):
             changes.append((key, label, obj, params))
 
-    if live.description != DESCRIPTION and not state.get(KEY + ":description"):
+    if live.description != DESCRIPTION and not state.get(KEY + ":description") and not state.get(PRIOR) and not state.get(PRIOR + ":description"):
         if guild.me.guild_permissions.manage_guild:
             queue("description", "서버 소개", guild, description=DESCRIPTION)
         else:
             blocked.append("서버 관리 권한")
+
+    if live.verification_level != discord.VerificationLevel.medium:
+        if state.get(KEY + ":moderate"):
+            blocked.append("인증 수준이 적용 후 변경됨 · 수동 설정 유지")
+        elif not guild.me.guild_permissions.manage_guild:
+            blocked.append("인증 수준 변경 권한")
+        else:
+            queue("moderate", "Discord 인증 수준 → Medium", guild, verification_level=discord.VerificationLevel.medium)
+
+    for key, (old, name) in STUDIO_CATEGORIES.items():
+        category = channels.get(tracked("category:", key))
+        if not isinstance(category, discord.CategoryChannel) or category.name == name:
+            continue
+        if category.name != old or any(c.name == name for c in channels.values()):
+            skipped.append(f"{key} 카테고리 이름")
+        elif not category.permissions_for(guild.me).manage_channels:
+            blocked.append(f"{key} 카테고리 관리")
+        else:
+            queue("category:" + key, f"{old} → {name}", category, name=name)
 
     for field, old_name in ORIGINAL_FIELD_ROLES.items():
         role = roles.get(tracked("role:", f"field:{field}"))
@@ -144,15 +174,30 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
             if field in FIELDS:
                 blocked.append(f"{field} 역할 연결")
             continue
-        if state.get(f"{KEY}:{field}") or role.name == target:
+        if state.get(f"{KEY}:{field}"):
             continue
-        if role.name != old_name:
-            skipped.append(f"{field} 역할 이름")
-        elif (role.managed or role.is_default() or role >= guild.me.top_role
-              or not guild.me.guild_permissions.manage_roles or any(r.name == target for r in roles.values())):
+        if role.name not in (old_name, target):
+            skipped.append(f"{field} 역할 이름·색상")
+            continue
+        params = {}
+        if role.name == old_name and not (state.get(PRIOR) or state.get(f"{PRIOR}:{field}")):
+            params["name"] = target
+        if field in FIELD_COLOURS and role.colour.value == 0xF1C40F:
+            params["colour"] = discord.Colour(FIELD_COLOURS[field])
+        if not params:
+            continue
+        if (role.managed or role.is_default() or role >= guild.me.top_role
+                or not guild.me.guild_permissions.manage_roles
+                or any(r.id != role.id and r.name == target for r in roles.values())):
             blocked.append(f"{field} 역할 권한·중복")
         else:
-            queue(field, f"{old_name} → {target}", role, name=target)
+            label = f"{role.name} → {target}" if "name" in params else role.name
+            queue(field, label + (" · 색상" if "colour" in params else ""), role, **params)
+
+    review = channels.get(tracked("channel:", "commission_reviews"))
+    if isinstance(review, discord.TextChannel) and review.topic == "완료된 의뢰의 신청자가 남긴 별점 후기 · 티켓의 후기 버튼 이용":
+        queue("review-topic", f"{review.mention} 후기 안내", review,
+              topic="Roblox GFX · 애니메이션 | 납품 후 신청자가 작성한 별점과 후기")
 
     for spec in CHANNELS:
         if spec.key not in OLD_TOPICS or state.get(f"{KEY}:{spec.key}"):
@@ -172,7 +217,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
                 params["name"] = spec.name
             else:
                 skipped.append("학습 채널 이름 중복")
-        if spec.forum:
+        if spec.forum and spec.key != "ideas":
             try:
                 tags = focused_tags(channel, spec.key)
             except UserError as exc:
@@ -208,14 +253,15 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
             skipped.append(f"{panel} 작성자·표식")
             continue
         old = message.embeds[0]
-        card = focused_embed(old, channels.get(state.get("channel:pictures")))
+        card = focused_embed(old, channels.get(state.get("channel:pictures")), panel)
         if old.to_dict() != card.to_dict():
             queue("panel:" + panel, f"{channel.mention} 안내문", message, embed=card,
                   allowed_mentions=discord.AllowedMentions.none())
 
     lines = [f"**DDH · {'적용 결과' if apply else '미리보기'}**",
              *summary,
-             "GFX · 애니메이션 신규 접수 | 기존 역할 보유자·권한·글·티켓 유지",
+             "Discord 인증 Medium · 계정 생성 5분 후 버튼 인증 · 적용 완료 시 멤버 역할 공지 1회",
+             "GFX · 애니메이션 신규 의뢰와 후기 | 기존 역할 보유자·권한·글·티켓 유지",
              "종료 분야의 기본 포럼 태그는 ID를 보존하고 ‘보관’으로 표시해 운영진만 붙일 수 있습니다."]
     if any(key == "description" for key, *_ in changes):
         lines.extend([f"현재 소개  {(live.description or '없음')[:160]}", f"새 소개  {DESCRIPTION}"])
@@ -225,13 +271,19 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
                 if key.startswith("panel:"):
                     await obj.edit(**params)
                 else:
-                    await obj.edit(reason=REASON, **params)
+                    result = await obj.edit(reason=REASON, **params)
+                    if key == "moderate" and result.verification_level != discord.VerificationLevel.medium:
+                        blocked.append("Discord 인증 수준 확인 실패")
+                        continue
             except discord.HTTPException as exc:
                 blocked.append(f"{label} (Discord {exc.status})")
                 continue
             await bot.store.set(guild.id, f"{KEY}:{key}", True)
             lines.append("✓ " + label)
         if not blocked:
+            # A single durable owner request. Publication is gated on the final
+            # completion marker so a partially applied migration cannot ping.
+            await bot.store.set(guild.id, RELEASE_NOTICES_KEY, True)
             await bot.store.set(guild.id, KEY, True)
             lines.append("개편 완료 · 직접 바꾼 설정을 자동으로 복원하지 않습니다.")
     else:
@@ -247,11 +299,20 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
 @app_commands.command(name="분야개편", description="DDH 소유자 전용 · GFX와 애니메이션 개편 미리보기 및 한 번 적용")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
-@app_commands.describe(apply="True일 때만 서버 소개·기본 역할명·포럼·기존 안내문 변경")
+@app_commands.describe(apply="True면 서버 개편·인증 Medium 적용 후 멤버 역할 공지 1회")
 async def reform(interaction: discord.Interaction, apply: bool = False):
     bot = interaction.client
     await interaction.response.defer(ephemeral=True, thinking=True)
     async with bot.mutation_lock:
         report = await plan_focus(bot, interaction.guild, interaction.user.id, apply=apply)
+    if apply and await bot.store.get(interaction.guild.id, KEY):
+        try:
+            await publish_release(bot, interaction.guild)
+        except (UserError, discord.HTTPException) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else f"Discord HTTP {exc.status}"
+            report += f"\n공지 대기 · {reason} · 전송을 재시도합니다."
+        else:
+            sent = await bot.store.get(interaction.guild.id, RELEASE_SENT_KEY)
+            report += "\n멤버 공지 게시 완료 · 재전송하지 않습니다." if sent else "\n개편 공지 꺼짐"
     for start in range(0, len(report), 1900):
         await reply(interaction, report[start:start + 1900])

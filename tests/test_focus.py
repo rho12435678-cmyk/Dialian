@@ -50,10 +50,11 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         self.support = await upsert_panel(self.channels["support_panel"], b.store, "support",
             embed("문의", "**개발자 신청** — 분야 선택 후 작업물을 첨부하세요.\n직접 작성한 정책"),
             view=SupportView(b))
+        g.verification_level = discord.VerificationLevel.medium
         g.description = "예전 소개"
         g.fetch_roles = AsyncMock(return_value=g.roles)
         b.fetch_guild = AsyncMock(return_value=g)
-        g.edit = AsyncMock()
+        g.edit = AsyncMock(return_value=SimpleNamespace(verification_level=discord.VerificationLevel.medium))
 
     async def run_focus(self, apply=True):
         return await plan_focus(self.bot, self.guild, self.guild.owner_id, apply=apply)
@@ -114,7 +115,10 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
             await b.maintenance_once()
         g.edit.assert_awaited_once()
         self.assertEqual(q.name, "소유자가 수정한 이름")
-        for key in ("guide", "updates", "commission_panel"):
+        updates = g.get_channel(await b.store.get(g.id, "channel:updates"))
+        self.assertEqual(len(updates.messages), 1)
+        self.assertEqual(updates.messages[0].content, self.roles["member"].mention)
+        for key in ("guide", "commission_panel"):
             self.assertEqual(g.get_channel(await b.store.get(g.id, "channel:" + key)).messages, [])
 
     async def test_preview_is_not_mutating_original_embed_and_counts_verified_artists(self):
@@ -165,7 +169,7 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(r.name in ORIGINAL_FIELD_ROLES.values() for r in self.guild.roles
                              if r not in [self.roles["field:gfx"], self.roles["field:animation"]]))
 
-    async def test_old_commission_recovery_delivery_and_review_survive(self):
+    async def test_old_commission_survives_without_a_new_review(self):
         b, g = self.bot, self.guild
         reviews = await configure_reviews(b, g)
         customer = g.member(80, [self.roles["member"]])
@@ -177,5 +181,116 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         channel = g.get_channel(row["channel_id"])
         self.assertTrue(channel.permissions_for(dev).view_channel)
         await progress(b, g, channel, dev, "delivered")
-        await submit_review(b, g, channel, customer, 5, "좋아요")
-        self.assertIn("UI", reviews.messages[0].embeds[0].title)
+        self.assertIsNone(await b.store.commission_review(g.id, ticket["id"]))
+        with self.assertRaisesRegex(UserError, "GFX"):
+            await submit_review(b, g, channel, customer, 5, "좋아요")
+        self.assertEqual(reviews.messages, [])
+
+    async def test_studio_moderate_and_simpler_entry_only_after_owner_applies(self):
+        from datetime import datetime, timedelta, timezone
+        from ddh.verification import verify_member
+        from ddh.views import RulesView
+        b, g = self.bot, self.guild
+        g.verification_level = discord.VerificationLevel.high
+        channel = await g.create_text_channel("인증-verify")
+        await b.store.set(g.id, "channel:verification", channel.id)
+        control = RulesView(b)
+        msg = await upsert_panel(channel, b.store, "verification",
+            embed("DDH 멤버 인증", "계정 생성 후 7일 이상이어야 하며, Discord 규칙에 동의하세요."), view=control)
+        fresh = g.member(82)
+        fresh.created_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        await self.run_focus(False)
+        with self.assertRaises(UserError):
+            await verify_member(b, g, fresh.id)
+        self.assertIn("7일", msg.embeds[0].description)
+        await self.run_focus()
+        self.assertEqual([call.kwargs["verification_level"] for call in g.edit.await_args_list
+                          if "verification_level" in call.kwargs], [discord.VerificationLevel.medium])
+        self.assertIn("5분", msg.embeds[0].description)
+        self.assertIs(msg.view, control)
+        fresh.pending = True
+        with self.assertRaises(UserError):
+            await verify_member(b, g, fresh.id)
+        fresh.pending = False
+        self.assertTrue(await verify_member(b, g, fresh.id))
+        newcomer = g.member(83)
+        newcomer.created_at = datetime.now(timezone.utc) - timedelta(minutes=4)
+        with self.assertRaisesRegex(UserError, "5분"):
+            await verify_member(b, g, newcomer.id)
+        newcomer.add_roles.assert_not_awaited()
+
+    async def test_studio_categories_and_artists_preserve_custom_colours_and_order(self):
+        from ddh.blueprint import STUDIO_CATEGORIES, FIELD_COLOURS
+        b, g = self.bot, self.guild
+        categories = {}
+        for key, (old, new) in STUDIO_CATEGORIES.items():
+            obj = g.get_channel(await b.store.get(g.id, "category:" + key))
+            obj.name = old
+            categories[key] = obj
+        categories["jobs"].name = "맞춤 협업"
+        gfx, animator = self.roles["field:gfx"], self.roles["field:animation"]
+        gfx._colour, animator._colour = 0xF1C40F, 0x123456
+        before = [(c.id, c.category_id, c.position, c.overwrites) for c in g.channels]
+        await self.run_focus()
+        self.assertEqual(before, [(c.id, c.category_id, c.position, c.overwrites) for c in g.channels])
+        self.assertEqual(categories["jobs"].name, "맞춤 협업")
+        self.assertEqual(categories["community"].name, STUDIO_CATEGORIES["community"][1])
+        self.assertEqual(gfx.colour.value, FIELD_COLOURS["gfx"])
+        self.assertEqual(animator.colour.value, 0x123456)
+
+    async def test_owner_command_posts_full_notice_once_and_only_after_success(self):
+        from ddh.focus import reform
+        from ddh.updates import RELEASE_NOTICES_KEY, publish_release
+        b, g = self.bot, self.guild
+        interaction = SimpleNamespace(client=b, guild=g, user=g.member(g.owner_id),
+                                      response=SimpleNamespace(defer=AsyncMock()))
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
+        self.assertFalse(await publish_release(b, g))
+        updates = self.channels["updates"]
+        denied = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Denied")
+        with patch("ddh.focus.reply", new_callable=AsyncMock):
+            with patch.object(self.channels["guide"], "edit", side_effect=denied):
+                await reform.callback(interaction, apply=True)
+            self.assertFalse(await publish_release(b, g))
+            self.assertEqual(updates.messages, [])
+            await reform.callback(interaction, apply=True)
+            await reform.callback(interaction, apply=True)
+        self.assertEqual(len(updates.messages), 1)
+        message = updates.messages[0]
+        self.assertEqual(message.content, self.roles["member"].mention)
+        card = message.embeds[0]
+        self.assertEqual(len(card.fields), 8)
+        self.assertLess(len(card), 6000)
+        self.assertTrue(all(not f.inline and len(f.value) <= 1024 for f in card.fields))
+        self.assertIn(self.channels["questions"].mention, card.fields[0].value)
+        self.assertIn("/명령어", str(card.to_dict()))
+
+    async def test_queued_legacy_reviews_are_preserved_and_not_posted(self):
+        from ddh.reviews import recover_reviews
+        b, g = self.bot, self.guild
+        dest = await configure_reviews(b, g)
+        ticket = await b.store.reserve(g.id, 91, "commission", {"_field": "ui"}, assigned_id=92)
+        await b.store.request_review(g.id, ticket)
+        await b.store.submit_review(g.id, ticket["id"], 4, "보존", dest.id)
+        await recover_reviews(b, g)
+        self.assertEqual(await b.store.pending_reviews(g.id), [])
+        saved = await b.store.commission_review(g.id, ticket["id"])
+        self.assertEqual(saved["body"], "보존")
+        self.assertIsNone(saved["published_at"])
+        self.assertFalse(dest.messages)
+
+    async def test_directory_hides_staff_controls_and_links_every_registered_command(self):
+        from ddh.directory import directory_embed, split_commands
+        from ddh.bot import DDHCommands
+        ids = {"운영": 123, "ddh": 234, "분야개편": 345}
+        member = str(directory_embed(ids).to_dict())
+        self.assertIn("</ddh review:234>", member)
+        self.assertNotIn("운영 check", member)
+        self.assertNotIn("ddh assign", member)
+        self.assertNotIn("ddh close", member)
+        self.assertIn("ddh complete", str(directory_embed(ids, creator=True).to_dict()))
+        owner = str(directory_embed(ids, owner=True).to_dict())
+        for part in split_commands(DDHCommands(self.bot)):
+            for cmd in part.commands:
+                self.assertIn(f"</{cmd.qualified_name}:{ids[part.name]}>", owner)
+        self.assertNotIn("초대복구", owner)

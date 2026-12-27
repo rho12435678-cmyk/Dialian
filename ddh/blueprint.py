@@ -3,6 +3,14 @@ from dataclasses import dataclass
 
 import discord
 
+STUDIO_KEY = "owner:gfx-animation:v2"
+FIELD_COLOURS = {"gfx": 0x42C6DB, "animation": 0xA98BFF}
+STUDIO_CATEGORIES = {
+    "community": ("💬 커뮤니티・Chat", "🎬 작업실・Studio"),
+    "jobs": ("💼 거래・Market", "🤝 협업・Collab"),
+    "creators": ("🎨 개발자 포트폴리오", "🖼 작품집・Portfolio"),
+    "commissions": ("🛒 제작 의뢰・Commissions", "📩 제작 의뢰・Commissions"),
+}
 DESCRIPTION = (
     "DDH는 Roblox GFX와 애니메이션을 함께 배우는 커뮤니티입니다. "
     "작품을 공유하고 피드백을 나누세요. 포트폴리오에서 원하는 작가를 찾아 비공개로 제작을 의뢰할 수 있습니다."
@@ -36,7 +44,7 @@ ROLES = {
     "developer": ("개발자・Developer", 0x3498DB),
     "partner": ("파트너・Partner", 0x9B59B6),
     "member": ("멤버・Member", 0x95A5A6),
-    **{f"field:{key}": (FIELD_ROLE_NAMES[key], 0xF1C40F) for key in FIELDS},
+    **{f"field:{key}": (FIELD_ROLE_NAMES[key], FIELD_COLOURS[key]) for key in FIELDS},
 }
 
 # Only used when the tracked role ID is unavailable (for old DDH installs).
@@ -62,10 +70,10 @@ class Category:
 CATEGORIES = (
     Category("info", "📌 안내・Info", aliases=("📌 안내", "Information", "📌 안내 • Info")),
     Category("support", "📨 문의・Support", aliases=("📨 문의", "📨 문의 • Support")),
-    Category("community", "💬 커뮤니티・Chat", aliases=("💬 커뮤니티", "Text Channels", "💬 커뮤니티 • Chat")),
-    Category("jobs", "💼 거래・Market", aliases=("🤝 구인·구직", "💼 거래 • Market")),
-    Category("commissions", "🛒 제작 의뢰・Commissions"),
-    Category("creators", "🎨 개발자 포트폴리오"),
+    Category("community", STUDIO_CATEGORIES["community"][1], aliases=(STUDIO_CATEGORIES["community"][0], "💬 커뮤니티", "Text Channels", "💬 커뮤니티 • Chat")),
+    Category("jobs", STUDIO_CATEGORIES["jobs"][1], aliases=(STUDIO_CATEGORIES["jobs"][0], "🤝 구인·구직", "💼 거래 • Market")),
+    Category("commissions", STUDIO_CATEGORIES["commissions"][1], aliases=(STUDIO_CATEGORIES["commissions"][0],)),
+    Category("creators", STUDIO_CATEGORIES["creators"][1], aliases=(STUDIO_CATEGORIES["creators"][0],)),
     Category("voice", "🔊 음성・Voice", aliases=("🔊 음성 채널", "Voice Channels", "🔊 음성 • Voice")),
     Category("ops", "🔒 운영・Staff", True, aliases=("🛠 운영", "🔒 운영 • Staff")),
 )
@@ -90,7 +98,7 @@ CHANNELS = (
             aliases=("공지사항", "announcements"), news=True),
     Channel("updates", "업데이트-updates", "info", "readonly",
             aliases=("업데이트-공지", "업데이트 공지", "update-announcements", "updates"),
-            topic="DDH 새 버전 배포 시 자동 공지 · 멤버 역할 멘션", news=True),
+            topic="DDH 업데이트 · 운영자가 승인한 기능과 이용 안내", news=True),
     Channel("rules", "규칙-rules", "info", "readonly",
             aliases=("시작·규칙", "welcome-and-rules")),
     Channel("guide", "가이드-guide", "info", "readonly",
@@ -106,14 +114,14 @@ CHANNELS = (
             aliases=("파트너-소개",), news=True),
 
     Channel("general", "채팅-chat", "community",
-            aliases=("자유채팅", "general")),
+            aliases=("자유채팅", "general"), topic="Roblox GFX · 애니메이션 작업 이야기와 질문을 편하게 나누세요."),
     Channel("pictures", "작품공유-showcase", "community", forum=True,
             aliases=("사진-pics", "작품공유", "작품-공유"), topic="GFX 렌더와 애니메이션 영상을 공유하세요. 제작 과정과 피드백을 원하는 부분을 적어 주세요."),
     Channel("questions", "배움과질문-learning", "community", forum=True,
             aliases=("개발질문", "질문-help", "질문-question"),
             topic="GFX 조명·구도·렌더링, 애니메이션 리깅·포즈·타이밍을 함께 배워요. 사용 도구와 시도한 방법을 알려 주세요. 개인정보는 가려 주세요."),
     Channel("ideas", "아이디어-ideas", "community", forum=True,
-            topic="게임과 커뮤니티 아이디어: 제안 / 기대 효과 / 필요한 작업"),
+            topic="GFX 장면과 애니메이션 연출 아이디어 · 함께 해 볼 작업을 제안해 주세요."),
 
     Channel("hiring", "구인-hiring", "jobs", forum=True,
             aliases=("구인",),
@@ -248,5 +256,5 @@ def layout_summary():
     for category in CATEGORIES:
         names = [c.name for c in CHANNELS if c.category == category.key]
         lines.append(f"• {category.name}: {', '.join(names) or '비공개 티켓 자동 생성'}")
-    lines.append("\n초기 구성은 없는 항목만 만듭니다. 기존 서버의 가이드·질문·자료 정리는 `/ddh layout`에서 확인하세요.")
+    lines.append("\n초기 구성은 없는 항목만 만듭니다. 기존 DDH는 `/분야개편`으로 점검하세요.")
     return "\n".join(lines)

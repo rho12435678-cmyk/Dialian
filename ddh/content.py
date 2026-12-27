@@ -2,6 +2,7 @@
 import discord
 
 from ddh.blueprint import DESCRIPTION
+from ddh.verification import account_wait
 from ddh.server import UserError, channel_for
 
 ORANGE = 0xF39C12
@@ -236,6 +237,7 @@ async def repair_missing_panels(bot, guild):
 
 
 async def publish_panels(bot, guild):
+    _, wait_label = await account_wait(bot, guild)
     rules = embed("DDH에 오신 것을 환영합니다",
                   "**1. 서로 존중하기** — 괴롭힘·혐오·도배·타 서버 초대 광고를 금지합니다.\n"
                   "**2. 본인 작품만 게시하기** — 도용·사칭을 금지하며 공동작업은 본인의 담당 부분을 밝혀 주세요.\n"
@@ -245,7 +247,7 @@ async def publish_panels(bot, guild):
                   "개발자 역할은 거래 이행이나 실력을 보증하지 않습니다.\n"
                   "**6. 문제가 생기면 신고하기** — 사기·도용·규칙 위반은 거래·도용 신고 버튼으로 비공개로 알려 주세요.\n\n"
                   "멤버 인증은 **인증 채널**에서만 진행합니다. "
-                  f"계정 생성 후 {bot.settings.verification_min_days}일 이상인 계정은 조건 확인 후 "
+                  f"계정 생성 후 {wait_label} 이상인 계정은 조건 확인 후 "
                   "멤버 역할을 받습니다. 인증이 거절되면 표시되는 이유를 확인해 주세요.")
     await upsert_panel(await channel_for(guild, bot.store, "rules"), bot.store, "rules", rules)
     await publish_guide(bot, guild)
@@ -279,16 +281,17 @@ async def configure_verification_entry(bot, guild, verification):
             if removed:
                 await message.edit(view=view if view.children else None)
 
+    _, wait_label = await account_wait(bot, guild)
     await upsert_panel(
         verification, bot.store, "verification",
         embed("DDH 멤버 인증", f"{DESCRIPTION}\n\n"
-              "**인증 전 확인**\n"
+              "**규칙에 동의하면 아래 인증 버튼을 한 번 눌러 주세요.**\n"
               "• 서로 존중하고 괴롭힘·도배·무단 광고를 하지 마세요.\n"
               "• 본인 작품만 게시하고 도용·사칭을 하지 마세요.\n"
               "• 개인정보를 보호하고 거래 조건은 당사자끼리 확인하세요.\n\n"
-              "위 내용에 동의하면 아래 버튼을 눌러 주세요. 인증 후 멤버 역할이 지급되고 "
+              "인증 후 멤버 역할이 지급되고 "
               "규칙·가이드와 활동 채널이 열립니다.\n"
-              f"계정 생성 후 {bot.settings.verification_min_days}일 이상이어야 하며, "
+              f"계정 생성 후 {wait_label} 이상이어야 하며, "
               "Discord 기본 규칙 동의가 필요한 경우 먼저 완료해 주세요."),
         view=RulesView(bot),
     )

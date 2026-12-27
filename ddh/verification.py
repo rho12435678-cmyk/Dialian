@@ -3,7 +3,15 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 
+from ddh.blueprint import STUDIO_KEY
 from ddh.server import UserError, require_guild, unsafe_role_permissions
+
+
+async def account_wait(bot, guild):
+    if await bot.store.get(guild.id, STUDIO_KEY, False):
+        return timedelta(minutes=5), "5분"
+    days = bot.settings.verification_min_days
+    return timedelta(days=days), f"{days}일"
 
 
 async def verify_member(bot, guild, member_id, *, reviewer=None):
@@ -49,11 +57,9 @@ async def verify_member(bot, guild, member_id, *, reviewer=None):
             )
         if role in member.roles:
             return False
-        if reviewer is None and datetime.now(timezone.utc) - member.created_at < timedelta(
-            days=bot.settings.verification_min_days
-        ):
-            raise UserError(f"Discord 계정 생성 후 {bot.settings.verification_min_days}일이 지나야 자동 인증됩니다. "
-                            "관리자는 예외를 검토한 뒤 수동 인증할 수 있습니다.")
+        minimum, label = await account_wait(bot, guild)
+        if reviewer is None and datetime.now(timezone.utc) - member.created_at < minimum:
+            raise UserError(f"계정 생성 후 {label}이 지나면 인증할 수 있습니다. 잠시 후 다시 눌러 주세요.")
         try:
             await member.add_roles(
                 role, reason="DDH 수동 인증" if reviewer else "DDH 규칙 동의 및 계정 인증",

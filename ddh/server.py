@@ -49,14 +49,14 @@ async def is_staff(member, store):
 async def roles_for(guild, store, *, keys=ROLES):
     roles = {key: guild.get_role(await store.get(guild.id, f"role:{key}", 0)) for key in keys}
     if any(role is None for role in roles.values()):
-        raise UserError("필수 역할이 없습니다. 관리자가 /ddh setup apply:True를 다시 실행해 주세요.")
+        raise UserError("필수 역할이 없습니다. 관리자가 /운영 setup apply:True를 다시 실행해 주세요.")
     return roles
 
 
 async def channel_for(guild, store, key):
     channel = guild.get_channel(await store.get(guild.id, f"channel:{key}", 0))
     if not isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
-        raise UserError("채널이 없습니다. 관리자가 /ddh setup apply:True를 다시 실행해 주세요.")
+        raise UserError("채널이 없습니다. 관리자가 /운영 setup apply:True를 다시 실행해 주세요.")
     return channel
 
 
@@ -245,7 +245,7 @@ async def ticket_category(guild, store, *, kind=None):
     category_id = await store.get(guild.id, "category:commissions") if kind == "commission" else None
     category = guild.get_channel(category_id or await store.get(guild.id, "category:ops", 0))
     if not isinstance(category, discord.CategoryChannel):
-        raise UserError("운영 카테고리가 없습니다. /ddh setup apply:True로 구성을 갱신해 주세요.")
+        raise UserError("운영 카테고리가 없습니다. /운영 setup apply:True로 구성을 갱신해 주세요.")
     if len(category.channels) >= 48:
         raise UserError("티켓 카테고리 공간이 부족합니다. 종료된 티켓을 먼저 정리해 주세요.")
     return category

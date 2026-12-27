@@ -188,11 +188,13 @@ async def status_panel(bot, guild, channel, ticket):
     from ddh.commission_views import CommissionActions
     field = json.loads(ticket['fields'])['_field']
     assignee = f"<@{ticket['assigned_id']}>" if ticket.get('assigned_id') else '운영진 배정 대기'
+    review_hint = ("**신청자** 완료 후 `/ddh review`로 후기 작성" if field in FIELDS
+                   else "이전 분야 의뢰의 납품과 상담은 계속할 수 있습니다. 신규 후기는 종료됐습니다.")
     card = embed(f"{ALL_FIELDS[field]} 의뢰 #{ticket['id']} · 진행 현황",
         f"**담당 개발자:** {assignee}\n**상태:** {STAGES.get(ticket.get('stage'), STAGES['received'])}\n\n"
         "**담당자·운영진** 계좌 전송 `/ddh account-send` · 납품 완료 `/ddh complete`\n"
-        "**신청자** 완료 후 `/ddh review`로 후기 작성\n"
-        "금액·일정은 여기서 협의해 주세요. 명령어 모음 `/의뢰도움` · `/ddh close` 즉시 채널 삭제")
+        f"{review_hint}\n"
+        "금액·일정은 여기서 협의해 주세요. 명령어 모음 `/명령어` · `/ddh close` 즉시 채널 삭제")
     assigned_id = ticket.get("assigned_id")
     await upsert_panel(channel, bot.store, f"commission:{ticket['id']}", card, view=CommissionActions(bot),
                        content=f"<@{assigned_id}> · 신청서를 확인하고 손님과 상담을 진행해 주세요." if assigned_id else "담당자 배정 대기",
@@ -244,6 +246,7 @@ async def progress(bot, guild, channel, actor, stage):
             await request_review(bot, guild, channel, ticket)
         await status_panel(bot, guild, channel, ticket)
         await bot.operations.record(guild, f"**의뢰 진행 변경 · #{ticket['id']}**\n처리자: {person(actor)}\n{previous} → {STAGES[stage]}\n{channel.mention}")
+        return json.loads(ticket["fields"])["_field"] in FIELDS
 
 
 async def install(bot, guild):

@@ -70,7 +70,7 @@ async def cosmetic_layout(guild, store, *, apply=False):
     if not apply:
         return summary + "\n`/ddh layout apply:True`를 실행하면 자료 채널의 글과 첨부도 함께 삭제합니다."
     if convert_guide and guide is None:
-        raise UserError("기존 가이드 채널을 찾지 못했습니다. 초기 구성은 /ddh setup을 확인해 주세요.")
+        raise UserError("기존 가이드 채널을 찾지 못했습니다. 초기 구성은 /운영 setup을 확인해 주세요.")
     if convert_guide and "NEWS" not in guild.features:
         raise UserError("가이드를 공지 채널로 바꾸려면 Discord 커뮤니티 기능을 활성화해 주세요.")
     staff = guild.get_channel(staff_id)

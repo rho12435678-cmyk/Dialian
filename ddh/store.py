@@ -7,6 +7,8 @@ from pathlib import Path
 
 import aiosqlite
 
+from ddh.blueprint import FIELDS
+
 
 def utcnow():
     return datetime.now(timezone.utc).isoformat()
@@ -248,12 +250,13 @@ class Store:
 
     async def pending_reviews(self, guild_id):
         async with self.connect() as db:
-            rows = await (await db.execute("""SELECT r.* FROM commission_reviews r JOIN tickets t
-                ON t.guild_id=r.guild_id AND t.id=r.ticket_id WHERE r.guild_id=? AND (
+            marks = ",".join("?" for _ in FIELDS)
+            rows = await (await db.execute(f"""SELECT r.* FROM commission_reviews r JOIN tickets t
+                ON t.guild_id=r.guild_id AND t.id=r.ticket_id WHERE r.guild_id=? AND r.field IN ({marks}) AND (
                   (r.rating IS NOT NULL AND (r.published_at IS NULL OR r.receipt_at IS NULL)) OR
                   (r.rating IS NULL AND r.prompted_at IS NULL AND t.stage='delivered'
                    AND t.state IN ('open','closed') AND t.assigned_id=r.developer_id))
-                ORDER BY r.rating IS NULL, r.requested_at LIMIT 20""", (guild_id,))).fetchall()
+                ORDER BY r.rating IS NULL, r.requested_at LIMIT 20""", (guild_id, *FIELDS))).fetchall()
         return [dict(row) for row in rows]
 
     async def mark_review_receipt(self, guild_id, ticket_id):

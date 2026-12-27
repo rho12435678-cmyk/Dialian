@@ -30,7 +30,7 @@ async def find_verification_channel(guild, store, explicit=None):
     if len(found) != 1:
         raise UserError(
             "기존 인증 채널을 하나로 특정할 수 없습니다. "
-            "/ddh visibility에서 verification_channel 옵션으로 기존 인증 채널을 지정해 주세요. "
+            "/운영 visibility에서 verification_channel 옵션으로 기존 인증 채널을 지정해 주세요. "
             "새 채널은 자동 생성하지 않습니다."
         )
     return found[0]
@@ -175,7 +175,7 @@ async def apply_visibility(bot, guild, *, apply=False, verification_channel=None
             "다른 채널은 멤버 역할 인증 후 공개 영역만 열람합니다. "
             "운영 전용·비공개 문의는 공개하지 않습니다.\n"
             "규칙·가이드의 인증 버튼만 제거하고 인증 채널의 인증 패널을 갱신합니다.\n"
-            "적용은 서버 소유자가 /ddh visibility apply:True로 승인해야 합니다. "
+            "적용은 서버 소유자가 /운영 visibility apply:True로 승인해야 합니다. "
             "적용 이후 Dialian은 수동 변경을 자동으로 되돌리지 않습니다."
         )
     # Resolve both cleanup targets before changing any channel permissions.

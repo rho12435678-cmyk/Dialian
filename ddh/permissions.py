@@ -27,7 +27,7 @@ async def operator_migration(guild, store, *, apply=False):
         for key in ROLES
     }
     if any(role is None for role in roles.values()):
-        raise UserError("먼저 /ddh setup apply:True로 다른 역할과 채널을 연결해 주세요.")
+        raise UserError("먼저 /운영 setup apply:True로 다른 역할과 채널을 연결해 주세요.")
 
     former = [
         role for role in guild.roles

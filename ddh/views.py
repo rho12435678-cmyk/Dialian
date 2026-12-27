@@ -90,8 +90,13 @@ class RulesView(GuardedView):
             raise UserError("멤버 인증은 인증 채널에서만 진행해 주세요.")
         granted = await verify_member(self.bot, interaction.guild, interaction.user.id)
         await self.bot.store.set(interaction.guild.id, "verification:last_error", None)
-        await reply(interaction, "멤버 인증 완료. 채팅·포럼·음성 채널을 이용할 수 있습니다." if granted
-                    else "이미 인증된 멤버입니다.")
+        message = "멤버 인증 완료!" if granted else "이미 인증된 멤버입니다."
+        links = []
+        for key in ("general", "questions", "commission_panel"):
+            channel = interaction.guild.get_channel(await self.bot.store.get(interaction.guild.id, f"channel:{key}", 0))
+            if channel:
+                links.append(channel.mention)
+        await reply(interaction, message + " " + " · ".join(links))
 
 
 class SupportView(GuardedView):

@@ -1,14 +1,14 @@
 """Owner-requested community access repair. Never called from background jobs."""
 import discord
 
-from ddh.blueprint import CHANNELS, access, overwrites
+from ddh.blueprint import CHANNELS, STUDIO_CATEGORIES, access, overwrites
 from ddh.channels import fetch_supported_channels
 from ddh.server import UserError, require_guild, roles_for, forum_tags, unsafe_role_permissions
 from ddh.visibility import apply_visibility, find_verification_channel
 
 FORUM_KEYS = ("hiring", "portfolio", "questions", "ideas", "pictures")
 REASON = "DDH 소유자 요청: 개발자 포트폴리오 분리 및 활동 권한 정리"
-CATEGORY_NAME = "🎨 개발자 포트폴리오"
+CATEGORY_NAME = STUDIO_CATEGORIES["creators"][1]
 
 
 def activity_policy(guild, roles, policy="member", *, voice=False):
@@ -62,7 +62,7 @@ async def repair_activity(bot, guild, *, apply=False):
         raise UserError("포럼을 사용하려면 Discord 커뮤니티 기능을 먼저 활성화해 주세요.")
     category = guild.get_channel(state.get("category:creators", 0))
     if category is None:
-        matches = [c for c in guild.categories if c.name == CATEGORY_NAME]
+        matches = [c for c in guild.categories if c.name in STUDIO_CATEGORIES["creators"]]
         if len(matches) > 1:
             raise UserError("개발자 포트폴리오 카테고리가 중복되었습니다. 이름을 확인해 주세요.")
         category = matches[0] if matches else None
@@ -83,13 +83,13 @@ async def repair_activity(bot, guild, *, apply=False):
             raise UserError(f"{parent.name}: 새 포럼을 배치할 공간이 부족합니다.")
     if not apply:
         return (
-            "포트폴리오를 🎨 개발자 포트폴리오 카테고리로 분리합니다.\n"
+            f"포트폴리오를 {CATEGORY_NAME} 카테고리로 분리합니다.\n"
             "포트폴리오: 개발자·분야 역할 게시, 인증된 멤버 열람·댓글\n"
             "구인·질문·아이디어·작품 공유: 인증된 멤버 모두 게시·댓글·파일 첨부\n"
             f"기존 텍스트에서 새 포럼 생성 {new_forums}개 (이전 글은 읽기 전용 채널로 보존)\n"
             f"일반 자동 지급 역할의 과도한 관리 권한 제거 {len(repairs)}개\n"
             "일반 채팅·음성 이용 권한과 공지 읽기 전용·Staff 비공개 권한도 정리합니다.\n"
-            "미인증자는 인증 채널만 표시합니다. /ddh activity apply:True로 한 번 적용하세요."
+            "미인증자는 인증 채널만 표시합니다. /운영 activity apply:True로 한 번 적용하세요."
         )
     if not guild.me.guild_permissions.manage_channels:
         raise UserError("봇에 채널 관리 권한이 필요합니다.")

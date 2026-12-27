@@ -1,10 +1,11 @@
 """Customer-authored reviews; only the owner command creates/syncs their channel."""
+import json
 import logging
 from datetime import datetime, timezone
 
 import discord
 
-from ddh.blueprint import ALL_FIELDS
+from ddh.blueprint import FIELDS
 from ddh.clients import grant_client
 from ddh.commissions import ensure_private, manager
 from ddh.content import embed
@@ -14,14 +15,23 @@ log = logging.getLogger(__name__)
 CHANNEL_KEY = 'channel:commission_reviews'
 
 
+def supports_review(ticket):
+    return json.loads(ticket['fields']).get('_field') in FIELDS
+
+
+def require_active_field(ticket):
+    if not supports_review(ticket):
+        raise UserError("새 후기는 GFX와 애니메이션 의뢰에만 등록할 수 있습니다. 이전 후기와 의뢰 기록은 보존됩니다.")
+
+
 async def review_channel(bot, guild, channel_id=None):
     channel_id = channel_id or await bot.store.get(guild.id, CHANNEL_KEY)
     if not channel_id:
-        raise UserError('후기 채널이 준비되지 않았습니다. 소유자가 /ddh reviews를 실행해 주세요.')
+        raise UserError('후기 채널이 준비되지 않았습니다. 소유자가 /운영 reviews를 실행해 주세요.')
     try:
         channel = await guild.fetch_channel(channel_id)
     except discord.NotFound as error:
-        raise UserError('후기 채널이 없습니다. 소유자가 /ddh reviews로 확인해 주세요.') from error
+        raise UserError('후기 채널이 없습니다. 소유자가 /운영 reviews로 확인해 주세요.') from error
     if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
         raise UserError('후기 채널 연결을 확인해 주세요.')
     permissions = channel.permissions_for(guild.me)
@@ -68,7 +78,7 @@ async def configure_reviews(bot, guild, *, category=None):
         raise UserError('커미션 카테고리의 채널 공간이 부족합니다.')
     if channel is None:
         channel = await guild.create_text_channel('후기-reviews', category=category,
-            overwrites=category.overwrites, topic='완료된 의뢰의 신청자가 남긴 별점 후기 · 티켓의 후기 버튼 이용',
+            overwrites=category.overwrites, topic='Roblox GFX · 애니메이션 | 납품 후 신청자가 작성한 별점과 후기',
             reason='DDH 소유자 요청: 커미션 후기 채널 추가')
     # Only this feature's channel is synced. Existing categories, tickets,
     # roles, other channels and the commission hub are never edited here.
@@ -83,6 +93,7 @@ async def eligible_review(bot, guild, channel, actor):
     ticket = await bot.store.channel_ticket(guild.id, channel.id)
     if not ticket or ticket['kind'] != 'commission' or ticket['owner_id'] != actor.id:
         raise UserError('이 의뢰의 신청자만 후기를 작성할 수 있습니다.')
+    require_active_field(ticket)
     if ticket['stage'] != 'delivered' or ticket['state'] not in ('open', 'closed') or not ticket.get('assigned_id'):
         raise UserError('담당 개발자 또는 운영진의 납품 완료 처리 후 후기를 작성할 수 있습니다.')
     actor = await guild.fetch_member(actor.id)
@@ -109,6 +120,8 @@ async def send_once(bot, channel, key, card, after, *, view=None, content=None, 
 
 
 async def deliver_prompt(bot, guild, channel, row, *, resend=False):
+    if row['field'] not in FIELDS:
+        return
     if (row['prompted_at'] and not resend) or row['rating'] is not None:
         return
     await review_channel(bot, guild)
@@ -137,6 +150,7 @@ async def request_review_by_command(bot, guild, channel, actor):
         ticket = await bot.store.channel_ticket(guild.id, channel.id)
         if not ticket or ticket['kind'] != 'commission' or ticket['state'] not in ('open', 'closed'):
             raise UserError('작품 의뢰 티켓에서 실행해 주세요.')
+        require_active_field(ticket)
         await manager(bot, guild, actor, ticket)
         if ticket['stage'] != 'delivered' or not ticket.get('assigned_id'):
             raise UserError('납품 완료 후 요청할 수 있습니다. /ddh complete로 완료 처리해 주세요.')
@@ -159,6 +173,8 @@ async def request_review_by_command(bot, guild, channel, actor):
 async def request_review(bot, guild, channel, ticket):
     if ticket['kind'] != 'commission' or ticket['stage'] != 'delivered' or not ticket.get('assigned_id'):
         return
+    if not supports_review(ticket):
+        return
     row = await bot.store.request_review(guild.id, ticket)
     try:
         await deliver_prompt(bot, guild, channel, row)
@@ -168,12 +184,14 @@ async def request_review(bot, guild, channel, ticket):
 
 
 async def deliver_review(bot, guild, row):
+    if row['field'] not in FIELDS:
+        return row
     if row['published_at']:
         await deliver_receipt(bot, guild, row)
         return row
     channel = await review_channel(bot, guild, row['channel_id'])
     stars = '★' * row['rating'] + '☆' * (5 - row['rating'])
-    card = embed(f"{ALL_FIELDS[row['field']]} 제작 후기 · {row['rating']}/5점",
+    card = embed(f"{FIELDS[row['field']]} 제작 후기 · {row['rating']}/5점",
                  f"**{stars}**  ·  납품 완료 의뢰 #{row['ticket_id']:04d}")
     card.add_field(name='신청자', value=f"<@{row['owner_id']}>")
     card.add_field(name='담당 개발자', value=f"<@{row['developer_id']}>")
@@ -188,7 +206,7 @@ async def deliver_review(bot, guild, row):
     row = await bot.store.commission_review(guild.id, row['ticket_id'])
     await deliver_receipt(bot, guild, row)
     await bot.operations.record(guild, f"**의뢰 후기 등록 · #{row['ticket_id']}**\n작성자: <@{row['owner_id']}>\n"
-        f"담당 개발자: <@{row['developer_id']}> · {ALL_FIELDS[row['field']]} · {row['rating']}/5점",
+        f"담당 개발자: <@{row['developer_id']}> · {FIELDS[row['field']]} · {row['rating']}/5점",
         key=f"review:published:{row['ticket_id']}")
     return await bot.store.commission_review(guild.id, row['ticket_id'])
 
@@ -210,7 +228,7 @@ async def deliver_receipt(bot, guild, row):
         from ddh.review_views import ReviewReceiptView
         url = f"https://discord.com/channels/{guild.id}/{row['channel_id']}/{row['message_id']}"
         card = embed('✅ 별점 후기 작성 완료',
-            f"**신청자:** <@{row['owner_id']}>\n**개발자:** <@{row['developer_id']}> · {ALL_FIELDS[row['field']]}\n"
+            f"**신청자:** <@{row['owner_id']}>\n**개발자:** <@{row['developer_id']}> · {FIELDS[row['field']]}\n"
             f"**별점:** {'⭐' * row['rating']} ({row['rating']}/5점)\n"
             + ('종료된 의뢰입니다. 후기 원문을 확인할 수 있습니다.' if ticket['state'] == 'closed'
                else '후기를 확인한 담당 개발자·운영진이 아래 버튼을 누르면 티켓 채널이 즉시 삭제됩니다.'))

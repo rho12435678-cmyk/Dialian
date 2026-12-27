@@ -37,7 +37,7 @@ async def configure_hub(bot, guild, roles):
     """Create only this area; keep ticket ACLs and existing messages intact."""
     category_spec = next(item for item in CATEGORIES if item.key == 'commissions')
     channel_spec = next(item for item in CHANNELS if item.key == 'commission_panel')
-    category = await find_resource(guild, bot.store, 'category:commissions', category_spec.name, discord.CategoryChannel)
+    category = await find_resource(guild, bot.store, 'category:commissions', category_spec.name, discord.CategoryChannel, category_spec.aliases)
     channel = await find_resource(guild, bot.store, 'channel:commission_panel', channel_spec.name, discord.TextChannel)
     if not guild.me.guild_permissions.manage_channels:
         raise UserError('의뢰 공간을 구성하려면 봇에 채널 관리 권한이 필요합니다.')

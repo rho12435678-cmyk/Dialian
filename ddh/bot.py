@@ -9,14 +9,11 @@ from discord.ext import tasks
 from ddh import __version__
 from ddh.activity import repair_activity
 from ddh.backups import backup
-from ddh.blueprint import LAYOUT_VERSION, layout_summary, overwrites
-from ddh.cleanup import cleanup_legacy
+from ddh.blueprint import LAYOUT_VERSION, STUDIO_KEY, layout_summary, overwrites
 from ddh.content import publish_panels
-from ddh.invite_event import InviteEvent, InviteEventView
-from ddh.layout import cosmetic_layout
+from ddh.invite_event import InviteEvent, InviteEventView, KEY as INVITE_KEY
 from ddh.notices import CHAT_GUIDE_KEY, OWNER_NOTICES_KEY, publish_due
 from ddh.operations import Operations, private_channel
-from ddh.permissions import operator_migration
 from ddh.security import configure_security
 from ddh.server import UserError, channel_for, is_admin, preflight, provision, require_guild, roles_for
 from ddh.store import Store, utcnow
@@ -30,13 +27,14 @@ from ddh.commissions import account_actor, assign, install, progress, remove_acc
 from ddh.reviews import configure_reviews, recover_reviews, request_review_by_command
 from ddh.review_views import ReviewReceiptView, ReviewRequestView, open_review
 from ddh.focus import reform
+from ddh.directory import command_directory, split_commands
 
 log = logging.getLogger(__name__)
 
 
 class DDHCommands(app_commands.Group):
     def __init__(self, bot):
-        super().__init__(name="ddh", description="Dial Dev Hub 서버 관리·안내")
+        super().__init__(name="ddh", description="DDH 작품 의뢰 · 납품 · 후기 · 계좌")
         self.bot = bot
 
     async def admin(self, interaction):
@@ -53,13 +51,6 @@ class DDHCommands(app_commands.Group):
         if interaction.user.id != interaction.guild.owner_id:
             raise UserError("이 명령은 Discord 서버 소유자만 실행할 수 있습니다.")
 
-    @app_commands.command(name="plan", description="DDH 채널·역할·권한 구성 미리보기")
-    @app_commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
-    async def plan(self, interaction: discord.Interaction):
-        await self.admin(interaction)
-        await reply(interaction, layout_summary())
-
     @app_commands.command(name="setup", description="소유자가 선택하여 없는 초기 구성만 생성")
     @app_commands.describe(apply="True: 누락된 초기 역할·카테고리·채널 생성")
     @app_commands.guild_only()
@@ -74,46 +65,6 @@ class DDHCommands(app_commands.Group):
             return
         await self.bot.bootstrap(interaction.guild)
         await reply(interaction, "초기 구성을 완료했습니다. 기존 항목을 재사용하고 누락된 항목만 생성했습니다.")
-
-    @app_commands.command(name="layout", description="소유자가 가이드·질문·아이디어·자료 채널 정리")
-    @app_commands.describe(apply="True: 포럼 정리 및 자료 채널 영구 삭제")
-    @app_commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
-    async def layout(self, interaction: discord.Interaction, apply: bool = False):
-        self.owner(interaction)
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        async with self.bot.mutation_lock:
-            summary = await cosmetic_layout(interaction.guild, self.bot.store, apply=apply)
-        await reply(interaction, summary)
-
-    @app_commands.command(name="cleanup", description="소유자 확인 후 기존 티켓·보관 카테고리 영구 정리")
-    @app_commands.describe(confirm="True: 기존 보관/종료 채널을 영구 삭제 (복구 불가능)")
-    @app_commands.guild_only()
-    @app_commands.default_permissions(administrator=True)
-    async def cleanup(self, interaction: discord.Interaction, confirm: bool = False):
-        self.owner(interaction)
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        if self.bot.mutation_lock.locked():
-            raise UserError("다른 서버 변경 작업이 진행 중입니다.")
-        async with self.bot.mutation_lock:
-            summary = await cleanup_legacy(
-                interaction.guild, self.bot.store, self.bot.settings,
-                confirm=confirm,
-            )
-        await reply(interaction, summary)
-
-    @app_commands.command(name="operator", description="기존 운영자 역할에 DDH 관리 권한 이전")
-    @app_commands.describe(apply="True: 이전 운영진 역할의 채널 접근을 운영자에게 이전")
-    @app_commands.guild_only()
-    @app_commands.default_permissions(manage_guild=True)
-    async def operator(self, interaction: discord.Interaction, apply: bool = False):
-        self.owner(interaction)
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        async with self.bot.mutation_lock:
-            result = await operator_migration(
-                interaction.guild, self.bot.store, apply=apply
-            )
-        await reply(interaction, result)
 
     @app_commands.command(name="visibility", description="소유자 확인 후 미인증자에게 인증 채널만 표시")
     @app_commands.describe(
@@ -231,7 +182,10 @@ class DDHCommands(app_commands.Group):
     async def complete(self, interaction: discord.Interaction):
         require_guild(interaction.guild, self.bot.settings)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await progress(self.bot, interaction.guild, interaction.channel, interaction.user, 'delivered')
+        active = await progress(self.bot, interaction.guild, interaction.channel, interaction.user, 'delivered')
+        if not active:
+            await reply(interaction, '기존 의뢰를 납품 완료했습니다. 이전 분야는 신규 후기를 받지 않습니다.')
+            return
         await reply(interaction, '납품 완료 처리했습니다. 신청자는 /ddh review로 후기를 작성할 수 있습니다. 후기 버튼 재전송은 /ddh review-request를 사용하세요.')
 
     @app_commands.command(name="review-request", description="담당 개발자·운영진이 완료된 의뢰의 후기 버튼을 티켓 아래로 전송")
@@ -311,6 +265,8 @@ class DDHCommands(app_commands.Group):
         self.owner(interaction)
         if enabled and not release_announcements_allowed():
             raise UserError("소유자 요청으로 이 버전의 업데이트 공지·멘션 게시를 완전히 중지했습니다.")
+        if enabled and not await self.bot.store.get(interaction.guild.id, STUDIO_KEY):
+            raise UserError("먼저 /분야개편을 완료해 주세요. 적용 전에 멤버 공지를 보내지 않습니다.")
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.bot.update_lock:
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
@@ -327,6 +283,7 @@ class DDHCommands(app_commands.Group):
         notices = await self.bot.store.get(interaction.guild.id, OWNER_NOTICES_KEY, False)
         chat = await self.bot.store.get(interaction.guild.id, CHAT_GUIDE_KEY, True)
         updates = release_announcements_allowed() and await self.bot.store.get(interaction.guild.id, RELEASE_NOTICES_KEY, False)
+        studio = await self.bot.store.get(interaction.guild.id, STUDIO_KEY, False)
         security = await self.bot.store.get(interaction.guild.id, "security_complete", False)
         news_pending = await self.bot.store.get(interaction.guild.id, "news_format_pending", False)
         failure = None
@@ -342,6 +299,7 @@ class DDHCommands(app_commands.Group):
             if verification_error:
                 details += f"\n최근 인증 오류: {verification_error}"
         await reply(interaction, f"Dialian · DDH v{__version__}\n서버 구성: {'완료' if ready else '미완료'}\n보안 설정: {'완료' if security else '미완료'}{details}\n"
+                    f"스튜디오 개편: {'완료' if studio else '대기'} · 인증 수준: {getattr(interaction.guild, 'verification_level', '미확인')}\n"
                     f"공지형식: {'커뮤니티 활성화 필요' if news_pending else '설정 완료'}\n"
                     f"채팅 가이드: {'켜짐' if chat else '꺼짐'}\n정기 안내: {'켜짐' if notices else '꺼짐'}\n이번 업데이트 공지: {'켜짐' if updates else '꺼짐'} · 멤버 역할 1회 멘션\n시작 시각: {self.bot.started_at}\n"
                     "문의는 문의·신청 패널을 이용해 주세요.")
@@ -361,22 +319,6 @@ async def invite_recover(interaction: discord.Interaction, inviter: discord.Memb
     await reply(interaction, f'{"반영 결과" if apply else "미리보기"} · {before}명 → {after}명')
 
 
-@app_commands.command(name="의뢰도움", description="눌러서 쓰는 의뢰 명령어 모음 · 개발자·운영진·신청자")
-@app_commands.guild_only()
-async def commission_help(interaction: discord.Interaction):
-    bot = interaction.client
-    require_guild(interaction.guild, bot.settings)
-    def cmd(name):
-        return f"</ddh {name}:{bot.ddh_command_id}>" if bot.ddh_command_id else f"`/ddh {name}`"
-    card = discord.Embed(title="의뢰 명령어", description="명령어를 누르면 입력창이 열립니다.", colour=0xF39C12)
-    card.add_field(name="담당 개발자", value=f"{cmd('account')} 계좌 등록 · {cmd('account-send')} 계좌 안내", inline=False)
-    card.add_field(name="납품과 종료", value=f"{cmd('complete')} 납품 완료 · {cmd('review-request')} 후기 요청\n"
-                   f"{cmd('close')} 티켓 즉시 삭제 · 후기 작성 후 이용을 권장합니다.", inline=False)
-    card.add_field(name="운영진", value=f"{cmd('assign')} 담당 배정 · {cmd('account')} 개발자 계좌 대리 등록", inline=False)
-    card.add_field(name="신청자", value=f"{cmd('review')} 납품 후 별점 작성", inline=False)
-    await interaction.response.send_message(embed=card, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-
-
 class Dialian(discord.Client):
     def __init__(self, settings):
         intents = discord.Intents.none()
@@ -389,7 +331,7 @@ class Dialian(discord.Client):
         self.store = Store(settings.database)
         self.mutation_lock = asyncio.Lock()
         self.invite_event = InviteEvent(self)
-        self.ddh_command_id = None
+        self.command_ids = {}
         self.operations = Operations(self)
         self.tickets = Tickets(self)
         self.tree = app_commands.CommandTree(self)
@@ -408,12 +350,15 @@ class Dialian(discord.Client):
         for view in (RulesView(self), SupportView(self), TicketActions(self), CommissionActions(self), CommissionEntryView(self), ReviewRequestView(self), ReviewReceiptView(self), InviteEventView(self)):
             self.add_view(view)
         target = discord.Object(id=self.settings.guild_id)
-        self.tree.add_command(DDHCommands(self), guild=target)
-        self.tree.add_command(commission_help, guild=target)
-        self.tree.add_command(invite_recover, guild=target)
+        for group in split_commands(DDHCommands(self)):
+            self.tree.add_command(group, guild=target)
+        self.tree.add_command(command_directory, guild=target)
+        event = await self.store.get(target.id, INVITE_KEY)
+        if event and not event.get("frozen") and event.get("end", 0) > datetime.now(timezone.utc).timestamp():
+            self.tree.add_command(invite_recover, guild=target)
         self.tree.add_command(reform, guild=target)
         synced = await self.tree.sync(guild=target)
-        self.ddh_command_id = next((c.id for c in synced if c.name == "ddh"), None)
+        self.command_ids = {c.name: c.id for c in synced}
         self.maintenance.start()
 
     async def bootstrap(self, guild):
@@ -441,8 +386,7 @@ class Dialian(discord.Client):
                 ):
                     raise UserError(
                         "보안 설정 미완료 · 보안-security 채널의 비공개 권한 불일치. "
-                        "서버 소유자는 /ddh operator로 이전 운영진 권한을 점검하고 "
-                        "필요하면 /ddh operator apply:True로 적용해 주세요."
+                        "서버 소유자가 기존 운영자 역할 연결과 보안 로그 접근 권한을 확인해 주세요."
                     )
                 safeguards = await configure_security(
                     guild, staff_role=roles["staff"], admin_role=roles["admin"],
