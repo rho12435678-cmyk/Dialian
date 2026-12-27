@@ -367,6 +367,9 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_review_modal_and_revoked_membership_are_rejected(self):
         await configure_reviews(self.bot, self.guild)
         channel = await self.delivered()
+        with self.assertRaises(UserError):
+            await assign(self.bot, self.guild, channel, self.staff, self.other)
+        await progress(self.bot, self.guild, channel, self.dev, 'revision')
         await assign(self.bot, self.guild, channel, self.staff, self.other)
         await progress(self.bot, self.guild, channel, self.other, 'delivered')
         modal = ReviewModal(self.bot, self.customer.id, channel.id, self.dev.id, 5)

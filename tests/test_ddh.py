@@ -1481,8 +1481,8 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         group = DDHCommands(self.bot)
         public, management = split_commands(group)
         self.assertEqual({c.name for c in public.commands}, PUBLIC)
-        self.assertEqual(len(PUBLIC), 9)
-        self.assertEqual({c.name for c in management.commands}, {"setup", "panels", "notices", "updates",
+        self.assertEqual(len(PUBLIC), 10)
+        self.assertEqual({c.name for c in management.commands}, {"studio", "setup", "panels", "notices", "updates",
             "security", "check", "verify", "visibility", "activity", "commissions", "reviews", "logs"})
         for part in (public, management):
             self.assertLess(len(json.dumps(part.to_dict(self.bot.tree))), 10000)

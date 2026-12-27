@@ -144,44 +144,94 @@ async def ensure_private(bot, guild, channel, ticket, *, extra_ids=()):
     return roles
 
 
-async def assign(bot, guild, channel, actor, developer):
+def transfer_snapshot(ticket):
+    return (ticket['id'], ticket['assigned_id'], ticket['stage'], ticket['updated_at'])
+
+
+def check_transfer(ticket):
+    if ticket['kind'] != 'commission' or not ticket.get('assigned_id'):
+        raise UserError("담당자가 있는 의뢰에서만 교체할 수 있습니다. 최초 배정은 /ddh assign을 사용하세요.")
+    if ticket['stage'] not in ('assigned', 'quoted', 'working', 'revision'):
+        raise UserError("납품 전 진행 중인 의뢰만 교체할 수 있습니다.")
+
+
+async def transfer_context(bot, guild, channel, actor):
+    require_guild(guild, bot.settings)
+    actor = await guild.fetch_member(actor.id)
+    if not await is_staff(actor, bot.store):
+        raise UserError("운영진만 담당자를 교체할 수 있습니다.")
+    ticket = await bot.tickets.current(guild, channel.id)
+    check_transfer(ticket)
+    await ensure_private(bot, guild, channel, ticket)
+    return ticket
+
+
+async def assign(bot, guild, channel, actor, developer, *, expected=None, initial_only=False):
     require_guild(guild, bot.settings)
     async with bot.mutation_lock:
         actor = await guild.fetch_member(actor.id)
         if not await is_staff(actor, bot.store):
             raise UserError("운영진만 담당 개발자를 배정할 수 있습니다.")
-        ticket = await bot.tickets.current(guild, channel.id)
+        ticket = await bot.tickets.current(guild, channel.id, repairing=True)
         if ticket['kind'] != 'commission':
             raise UserError("작품 의뢰 티켓 안에서 실행해 주세요.")
+        key = f"commission:assignment:{ticket['id']}"
+        pending = await bot.store.get(guild.id, key)
+        if pending and pending['target'] != developer.id:
+            raise UserError(f"이전 작업을 먼저 마쳐 주세요. /ddh assign 대상 ID {pending['target']}")
+        previous = pending['previous'] if pending else ticket.get('assigned_id')
+        changed = previous != developer.id
+        transfer = changed and previous is not None
+        if expected is not None:
+            check_transfer(ticket)
+            if pending or transfer_snapshot(ticket) != expected or not transfer:
+                raise UserError("담당자 또는 단계가 변경됐습니다. 다시 확인해 주세요.")
+        if initial_only and previous and not pending:
+            raise UserError("이미 배정된 의뢰입니다. 교체는 /ddh reassign 또는 담당자 교체 버튼을 사용하세요.")
+        if transfer and not pending:
+            check_transfer(ticket)
+            review = await bot.store.commission_review(guild.id, ticket['id'])
+            if review and review["rating"] is not None:
+                raise UserError("이미 후기가 작성된 의뢰는 담당자를 변경할 수 없습니다.")
         field = json.loads(ticket['fields'])['_field']
         developer = await developer_member(bot, guild, developer.id, field)
         if developer.id == ticket['owner_id']:
             raise UserError("신청자 본인을 담당 개발자로 배정할 수 없습니다.")
-        journal_key = f"commission:assignment:{ticket['id']}"
-        pending = await bot.store.get(guild.id, journal_key)
-        previous = pending.get('previous') if isinstance(pending, dict) and pending.get('target') == ticket.get('assigned_id') else ticket.get('assigned_id')
+        channel = await guild.fetch_channel(channel.id)
         await ensure_private(bot, guild, channel, ticket, extra_ids=(previous, developer.id))
-        changed = previous != developer.id
-        stage = 'assigned' if changed else ticket['stage']
-        if changed and previous:
-            await upsert_panel(channel, bot.store, f"quote:{ticket['id']}", embed('담당자 변경 안내',
-                '담당 개발자가 변경되어 이전 계좌 안내를 중지했습니다. 새 담당자의 견적·계좌 안내를 기다려 주세요.'))
-            if await bot.store.get(guild.id, f"commission:payment:{ticket['id']}"):
-                await upsert_panel(channel, bot.store, f"payment:{ticket['id']}", embed('담당자 변경 안내',
-                    '이전 담당자의 계좌 안내를 중지했습니다. 새 담당자의 계좌 안내를 기다려 주세요.'))
-        await bot.store.set(guild.id, journal_key, {'previous': previous, 'target': developer.id})
-        # Store desired assignee first. Explicit retry repairs an interrupted
-        # permissions write; no background job rewrites owner channel edits.
-        await bot.store.update_ticket(ticket['id'], guild.id, assigned_id=developer.id, stage=stage)
-        roles = await roles_for(guild, bot.store)
-        owner = await guild.fetch_member(ticket['owner_id'])
-        policy = overwrites(guild, roles, 'private', owner=owner)
+        stage = ticket['stage']
+        if changed and stage not in ('working', 'revision'):
+            stage = 'assigned'
+        # Preserve the requester, staff, bot and unrelated manual overwrites.
+        policy = {target: ow for target, ow in channel.overwrites.items()
+                  if target.id not in (previous, developer.id)}
         policy[developer] = access()
-        await channel.edit(overwrites=policy, reason=f"DDH 의뢰 #{ticket['id']} 담당자 배정")
+        if transfer:
+            notice = embed('담당자 변경 안내', '이전 견적·계좌 안내를 중지했습니다. 이미 입금했다면 추가 송금 전에 운영진과 확인해 주세요.')
+            for part in ('quote', 'payment'):
+                panel = f"{part}:{ticket['id']}"
+                if (await bot.store.get(guild.id, 'message:' + panel)
+                        or (part == 'payment' and await bot.store.get(guild.id, 'commission:' + panel))
+                        or (part == 'quote' and ticket['stage'] == 'quoted')):
+                    await upsert_panel(channel, bot.store, panel, notice)
+        await bot.store.set(guild.id, key, {'previous': previous, 'target': developer.id})
+        await bot.store.update_ticket(ticket['id'], guild.id, assigned_id=developer.id, stage=stage)
+        updated = await channel.edit(overwrites=policy, reason=f"DDH 의뢰 #{ticket['id']} 담당자 배정")
         ticket.update(assigned_id=developer.id, stage=stage)
-        await status_panel(bot, guild, channel, ticket)
-        await bot.store.set(guild.id, journal_key, None)
-        await bot.operations.record(guild, f"**의뢰 담당자 배정 · #{ticket['id']}**\n운영진: {person(actor)}\n담당 개발자: {person(developer)}\n분야: {ALL_FIELDS[field]} · {channel.mention}")
+        await status_panel(bot, guild, updated or channel, ticket)
+        await bot.store.set(guild.id, key, None)
+        action = f"교체 · <@{previous}> →" if transfer else "배정 ·"
+        await bot.operations.record(guild, f"**의뢰 담당자 배정 · #{ticket['id']}**\n운영진: {person(actor)}\n담당 개발자 {action} {person(developer)}\n분야: {ALL_FIELDS[field]} · {channel.mention}")
+        if transfer:
+            try:
+                await channel.send(
+                    content=f"<@{developer.id}>",
+                    embed=embed("🔄 담당자 교체", f"<@{previous}> → <@{developer.id}> · {STAGES[stage]}\n"
+                                "기존 대화와 파일은 유지됩니다. 새 담당자와 남은 작업·납기·정산을 확인해 주세요. 이미 입금했다면 중복 송금하지 마세요."),
+                    allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[developer]))
+            except discord.HTTPException:
+                return "교체 완료 · 티켓에 변경 알림을 보내지 못했습니다. 새 담당자에게 알려 주세요."
+        return f"담당자 {'교체' if transfer else '배정'} 완료 · <@{developer.id}> · {STAGES[stage]}"
 
 
 async def status_panel(bot, guild, channel, ticket):
@@ -224,8 +274,9 @@ async def quote(bot, guild, channel, actor, amount, terms):
         # A repeat click updates the same private quote instead of duplicating
         # payment instructions. Account data never goes into operational logs.
         await upsert_panel(channel, bot.store, f"quote:{ticket['id']}", card)
-        await bot.store.update_ticket(ticket['id'], guild.id, stage='quoted')
-        ticket['stage'] = 'quoted'
+        if ticket["stage"] not in ("working", "revision"):
+            await bot.store.update_ticket(ticket['id'], guild.id, stage='quoted')
+            ticket['stage'] = 'quoted'
         await status_panel(bot, guild, channel, ticket)
         await bot.operations.record(guild, f"**의뢰 견적 안내 · #{ticket['id']}**\n담당자: {person(actor)}\n{channel.mention} · 금액·계좌·협의 조건은 티켓 내부에서 확인")
 

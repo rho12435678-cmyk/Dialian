@@ -4,7 +4,7 @@ from discord import app_commands
 
 from ddh.server import is_staff, require_guild
 
-PUBLIC = {"status", "assign", "account", "account-remove", "account-send",
+PUBLIC = {"status", "assign", "reassign", "account", "account-remove", "account-send",
           "review", "review-request", "complete", "close"}
 
 
@@ -39,9 +39,9 @@ def directory_embed(ids, *, owner=False, staff=False, creator=False):
         section("📦  담당 작가와 운영진", [("ddh complete", "납품 완료"), ("ddh review-request", "후기 버튼 다시 보내기"),
                                  ("ddh close", "티켓 채널과 대화 즉시 삭제")])
     if staff or owner:
-        section("🛠  운영진", [("ddh assign", "작가 배정·교체")])
+        section("🛠  운영진", [("ddh assign", "최초 배정·중단된 변경 복구"), ("ddh reassign", "진행 중인 의뢰 담당자 교체")])
     if owner:
-        section("🔑  소유자 · 서버 관리", [("분야개편", "개편 현황과 적용"), ("운영 check", "구성·권한 확인"),
+        section("🔑  소유자 · 서버 관리", [("분야개편", "개편 현황과 적용"), ("운영 studio", "7일 활동·채널·이전 역할 정리"), ("운영 check", "구성·권한 확인"),
                 ("운영 verify", "수동 인증"), ("운영 notices", "정기 안내 설정"), ("운영 updates", "개편 공지 전송 설정")])
         section("⚙️  소유자 · 설정 및 복구", [("운영 setup", "초기 구성"), ("운영 panels", "안내 패널 갱신"),
                 ("운영 commissions", "의뢰 공간 구성"), ("운영 reviews", "후기 채널 설정"), ("운영 visibility", "인증 전 공개 범위"),

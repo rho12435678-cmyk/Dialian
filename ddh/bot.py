@@ -22,7 +22,7 @@ from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release,
 from ddh.verification import verify_member
 from ddh.views import RulesView, SupportView, TicketActions, close_now, reply, report_error
 from ddh.visibility import apply_visibility
-from ddh.commission_views import AccountModal, CommissionActions, CommissionEntryView
+from ddh.commission_views import AccountModal, CommissionActions, CommissionEntryView, open_transfer
 from ddh.commissions import account_actor, assign, install, progress, remove_account, send_account
 from ddh.reviews import configure_reviews, recover_reviews, request_review_by_command
 from ddh.review_views import ReviewReceiptView, ReviewRequestView, open_review
@@ -130,8 +130,14 @@ class DDHCommands(app_commands.Group):
     async def assign_developer(self, interaction: discord.Interaction, developer: discord.Member):
         require_guild(interaction.guild, self.bot.settings)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await assign(self.bot, interaction.guild, interaction.channel, interaction.user, developer)
-        await reply(interaction, "담당 개발자를 배정했습니다. 개발자는 이 티켓에서 견적·계좌 안내와 진행 상태를 관리할 수 있습니다.")
+        result = await assign(self.bot, interaction.guild, interaction.channel, interaction.user, developer, initial_only=True)
+        await reply(interaction, result)
+
+    @app_commands.command(name="reassign", description="운영진 전용 · 진행 중인 의뢰의 담당자를 같은 분야 작가로 교체")
+    @app_commands.describe(developer="새 담당 작가 (생략하면 후보 목록 표시)")
+    @app_commands.guild_only()
+    async def reassign(self, interaction: discord.Interaction, developer: discord.Member | None = None):
+        await open_transfer(self.bot, interaction, developer)
 
     @app_commands.command(name="account", description="본인 계좌 등록·수정 또는 운영진의 개발자 계좌 대리 등록")
     @app_commands.describe(developer="운영진 대리 등록 대상 개발자 (생략하면 본인)")
@@ -221,6 +227,13 @@ class DDHCommands(app_commands.Group):
             await publish_panels(self.bot, interaction.guild)
         await reply(interaction, "DDH 안내 패널을 갱신했습니다.")
 
+    @app_commands.command(name="studio", description="소유자 전용 · 활동 통계, 채널 꾸미기, 종료 분야 역할 삭제 미리보기")
+    @app_commands.guild_only()
+    async def studio(self, interaction: discord.Interaction):
+        from ddh.studio import show_studio
+        self.owner(interaction)
+        await show_studio(self.bot, interaction)
+
     @app_commands.command(name="check", description="역할·포럼·비공개 권한과 입퇴장 기록 설정 점검")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
@@ -258,7 +271,7 @@ class DDHCommands(app_commands.Group):
         await reply(interaction, f"자동 공지 {'켜짐' if enabled else '꺼짐'} · "
                     f"한국 시간 {self.bot.settings.notice_hour}시 / {self.bot.settings.notice_interval_days}일 간격")
 
-    @app_commands.command(name="updates", description="이번 업데이트 공지 자동 게시 켜기·끄기 (멤버 역할 1회 멘션)")
+    @app_commands.command(name="updates", description="2.0 개편 공지 자동 게시 켜기·끄기 (멤버 역할 1회 멘션)")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def updates(self, interaction: discord.Interaction, enabled: bool):
@@ -271,8 +284,8 @@ class DDHCommands(app_commands.Group):
         async with self.bot.update_lock:
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
         await reply(interaction, (
-            "이번 업데이트 자동 공지를 켰습니다. 아직 게시하지 않았다면 한 번 공지합니다. 멤버 역할을 멘션합니다."
-            if enabled else "이번 업데이트 자동 공지를 껐습니다. 재시작 후에도 유지됩니다."
+            "2.0 개편 자동 공지를 켰습니다. 아직 게시하지 않았다면 한 번 공지합니다. 멤버 역할을 멘션합니다."
+            if enabled else "2.0 개편 자동 공지를 껐습니다. 재시작 후에도 유지됩니다."
         ))
 
     @app_commands.command(name="status", description="Dialian 연결·구성 상태 확인")

@@ -1,8 +1,11 @@
 """Persistent commission controls; private account inputs never echoed publicly."""
+import json
+
 import discord
 
 from ddh.blueprint import FIELDS
-from ddh.commissions import available_developers, form_labels, progress, quote, save_account
+from ddh.commissions import (STAGES, assign, available_developers, developer_member, form_labels,
+                             progress, quote, save_account, transfer_context, transfer_snapshot)
 from ddh.server import UserError, require_guild
 from ddh.views import GuardedView, close_now, reply, report_error
 
@@ -54,13 +57,22 @@ class CommissionDeveloperSelect(discord.ui.Select):
         selected = int(self.values[0])
         if selected not in {member.id for member in view.developers}:
             raise UserError('목록에서 개발자를 다시 선택해 주세요.')
+        if view.transfer:
+            developer = next(m for m in view.developers if m.id == selected)
+            confirm = TransferConfirm(view.bot, view.owner_id, view.transfer, developer)
+            await interaction.response.edit_message(content=confirm.prompt(), view=confirm,
+                                                      allowed_mentions=discord.AllowedMentions.none())
+            return
         await interaction.response.send_modal(CommissionModal(view.bot, view.field, selected))
 
 
 class CommissionDeveloperView(GuardedView):
-    def __init__(self, bot, owner_id, field, developers):
+    def __init__(self, bot, owner_id, field, developers, *, transfer=None):
         super().__init__(bot, timeout=300)
         self.owner_id, self.field, self.developers = owner_id, field, developers
+        self.transfer = transfer
+        if transfer:
+            self.remove_item(self.staff_assignment)
         self.page = 0
         self.refresh()
 
@@ -74,6 +86,8 @@ class CommissionDeveloperView(GuardedView):
         if not self.developers:
             return f'현재 선택 가능한 {FIELDS[self.field]} 개발자가 없습니다. 아래 버튼으로 운영진에게 배정을 요청할 수 있습니다.'
         pages = (len(self.developers) + 24) // 25
+        if self.transfer:
+            return f"**{FIELDS[self.field]} 담당자 교체** · 새 작가 선택 · {self.page + 1}/{pages}페이지"
         return (f'**{FIELDS[self.field]} 담당 개발자 선택** · {len(self.developers)}명 · {self.page + 1}/{pages}페이지\n'
                 '담당자를 선택하고 신청서를 작성하면 해당 개발자와 대화할 비공개 티켓이 열립니다.')
 
@@ -175,7 +189,56 @@ class QuoteModal(discord.ui.Modal):
         await report_error(interaction, error)
 
 
+class TransferConfirm(GuardedView):
+    def __init__(self, bot, actor_id, ticket, developer):
+        super().__init__(bot, timeout=180)
+        self.actor_id, self.developer = actor_id, developer
+        self.channel_id = ticket['channel_id']
+        self.expected = transfer_snapshot(ticket)
+
+    def prompt(self):
+        number, previous, stage, _ = self.expected
+        return (f"**의뢰 #{number} · {STAGES[stage]}** · <@{previous}> → <@{self.developer.id}>\n"
+                "새 담당자는 이 티켓의 기존 대화와 파일을 볼 수 있습니다. 이전 담당자의 개별 접근 권한과 "
+                "봇의 기존 견적·계좌 안내를 중지합니다. 운영진 권한은 별개입니다.\n"
+                "제작·검수 단계는 유지하고 견적은 다시 합의합니다. 입금 내역은 자동 이전되지 않습니다.")
+
+    @discord.ui.button(label='교체 확정', style=discord.ButtonStyle.primary)
+    async def accept(self, interaction, button):
+        if interaction.user.id != self.actor_id or interaction.channel_id != self.channel_id:
+            raise UserError('교체를 요청한 운영진이 해당 티켓에서만 확정할 수 있습니다.')
+        await interaction.response.defer()
+        result = await assign(self.bot, interaction.guild, interaction.channel, interaction.user,
+                              self.developer, expected=self.expected)
+        await interaction.edit_original_response(content=result, view=None, allowed_mentions=discord.AllowedMentions.none())
+        self.stop()
+
+
+async def open_transfer(bot, interaction, developer=None):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    guild, actor = interaction.guild, interaction.user
+    ticket = await transfer_context(bot, guild, interaction.channel, actor)
+    field = json.loads(ticket["fields"])["_field"]
+    if developer:
+        if developer.id in (ticket['assigned_id'], ticket['owner_id']):
+            raise UserError("현재 담당자와 의뢰자를 제외한 다른 작가를 선택해 주세요.")
+        developer = await developer_member(bot, guild, developer.id, field)
+        view = TransferConfirm(bot, actor.id, ticket, developer)
+    else:
+        candidates = await available_developers(bot, guild, field, requester_id=ticket['owner_id'])
+        candidates = [m for m in candidates if m.id != ticket['assigned_id']]
+        if not candidates:
+            raise UserError("같은 분야에 교체 가능한 다른 작가가 없습니다. 기존 담당자는 그대로 유지됩니다.")
+        view = CommissionDeveloperView(bot, actor.id, field, candidates, transfer=ticket)
+    await interaction.followup.send(view.prompt(), view=view, ephemeral=True,
+                                    allowed_mentions=discord.AllowedMentions.none())
+
+
 class CommissionActions(GuardedView):
+    @discord.ui.button(label='담당자 교체', emoji='🔄', row=1, custom_id='ddh:commission:reassign:v1')
+    async def reassign(self, interaction, button):
+        await open_transfer(self.bot, interaction)
+
     @discord.ui.button(label='견적·계좌 안내', custom_id='ddh:commission:quote:v1', style=discord.ButtonStyle.primary)
     async def send_quote(self, interaction, button):
         ticket = await self.bot.tickets.current(interaction.guild, interaction.channel_id)

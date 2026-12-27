@@ -1,7 +1,7 @@
 """Community copy and durable, restart-safe panels."""
 import discord
 
-from ddh.blueprint import DESCRIPTION
+from ddh.blueprint import DESCRIPTION, LEGACY_DESCRIPTION, ICONS_KEY
 from ddh.verification import account_wait
 from ddh.server import UserError, channel_for
 
@@ -88,7 +88,7 @@ async def guide(guild, store):
 
     card = discord.Embed(
         title="🌐 DDH · 시작 가이드",
-        description=DESCRIPTION,
+        description=DESCRIPTION if await store.get(guild.id, ICONS_KEY) else LEGACY_DESCRIPTION,
         colour=0x5865F2,
     )
     card.add_field(name="① 인증하고 참여하기", value=(
@@ -104,6 +104,20 @@ async def guide(guild, store):
     card.add_field(name="문의 · 안전 수칙", value=(
         f"파트너·피드백·거래/도용 신고: {await link('support_panel')}\n"
         "작품 도용·도배·괴롭힘 금지. 비밀번호·인증코드·계좌 등 개인정보를 공개하지 마세요."), inline=False)
+    if await store.get(guild.id, ICONS_KEY):
+        add_starter(card)
+    return card
+
+
+START_HERE = "🎬 첫 작업을 올려 보세요"
+
+
+def add_starter(card):
+    if not any(f.name == START_HERE for f in card.fields):
+        card.insert_field_at(0, name=START_HERE, inline=False, value=(
+            "완성작이 없어도 괜찮아요. 작업 화면 한 장이나 3초 영상을 올리고 한 가지만 물어보세요.\n"
+            "예) 얼굴에 그림자가 너무 진한가요? / 착지할 때 발이 미끄러져 보이나요?\n"
+            "답할 때는 잘 보이는 점 하나와 다음에 바꿔 볼 점 하나를 짚어 주세요."))
     return card
 
 

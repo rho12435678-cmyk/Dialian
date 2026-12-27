@@ -3,7 +3,7 @@ import logging
 
 import discord
 
-from ddh.blueprint import FIELDS, KINDS
+from ddh.blueprint import FIELDS, ICONS_KEY, KINDS
 from ddh.server import UserError, is_staff, require_guild
 from ddh.tickets import PORTFOLIO_LINK
 
@@ -92,7 +92,12 @@ class RulesView(GuardedView):
         await self.bot.store.set(interaction.guild.id, "verification:last_error", None)
         message = "멤버 인증 완료!" if granted else "이미 인증된 멤버입니다."
         links = []
-        for key in ("general", "questions", "commission_panel"):
+        keys = ("general", "questions", "commission_panel")
+        if await self.bot.store.get(interaction.guild.id, ICONS_KEY):
+            message += ("\nDDH는 Roblox GFX와 애니메이션만 함께 배우고 의뢰하는 공간이에요. "
+                        "작업 중인 이미지나 짧은 영상을 올리고 궁금한 점 한 가지를 물어보세요.\n")
+            keys = ("general", "questions", "pictures", "commission_panel")
+        for key in keys:
             channel = interaction.guild.get_channel(await self.bot.store.get(interaction.guild.id, f"channel:{key}", 0))
             if channel:
                 links.append(channel.mention)

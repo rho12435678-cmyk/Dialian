@@ -11,10 +11,23 @@ STUDIO_CATEGORIES = {
     "creators": ("🎨 개발자 포트폴리오", "🖼 작품집・Portfolio"),
     "commissions": ("🛒 제작 의뢰・Commissions", "📩 제작 의뢰・Commissions"),
 }
-DESCRIPTION = (
+LEGACY_DESCRIPTION = (
     "DDH는 Roblox GFX와 애니메이션을 함께 배우는 커뮤니티입니다. "
     "작품을 공유하고 피드백을 나누세요. 포트폴리오에서 원하는 작가를 찾아 비공개로 제작을 의뢰할 수 있습니다."
 )
+DESCRIPTION = (
+    "DDH는 Roblox GFX와 애니메이션 두 분야에 집중합니다. 조명과 구도부터 포즈와 타이밍까지 함께 배우고, "
+    "막힌 부분을 질문하고, 서로의 연습작에 피드백을 남겨요. 작품 의뢰도 GFX와 애니메이션만 받습니다."
+)
+ICONS_KEY = "owner:studio:icons"
+CHANNEL_ICONS = {
+    "announcements": "📢", "updates": "🆕", "rules": "📜", "guide": "🧭",
+    "support_panel": "🎫", "commission_panel": "📩", "partners": "🤝",
+    "general": "💬", "pictures": "🖼️", "questions": "💡", "ideas": "🧠",
+    "hiring": "📋", "portfolio": "🎨", "lounge": "🔊", "workroom": "🎧",
+    "staff_chat": "🔑", "audit": "🗂️", "security_log": "🛡️",
+    "verification": "✅", "commission_reviews": "⭐", "invite_board": "🏆",
+}
 FIELDS = {"gfx": "GFX", "animation": "애니메이션"}
 # Historical tickets and reviews keep their original field IDs.
 RETIRED_FIELDS = {

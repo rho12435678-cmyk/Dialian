@@ -12,14 +12,14 @@ from pathlib import Path
 
 import discord
 
-from ddh import __version__
 from ddh.blueprint import STUDIO_KEY
 from ddh.server import UserError, channel_for, require_guild, roles_for
 
 log = logging.getLogger(__name__)
 REPOSITORY = Path(__file__).resolve().parents[1]
 SHA = re.compile(r"[0-9a-f]{40}\Z")
-RELEASE_ID = __version__
+# Keep the original 2.0 announcement and deduplication key across maintenance releases.
+RELEASE_ID = "2.0.0"
 RELEASE_NOTICES_KEY = f"release:{RELEASE_ID}:enabled"
 RELEASE_SENT_KEY = f"release:{RELEASE_ID}:sent"
 # Every new edition needs a separate owner opt-in.

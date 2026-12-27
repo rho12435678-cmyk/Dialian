@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import discord
 
-from ddh.blueprint import ALL_FIELDS, FIELDS, KINDS, access, overwrites
+from ddh.blueprint import ALL_FIELDS, FIELDS, ICONS_KEY, KINDS, access, overwrites
 from ddh.channels import fetch_supported_channels
 from ddh.content import embed, upsert_panel
 from ddh.operations import person, private_channel
@@ -50,14 +50,21 @@ def validate_payload(kind, fields):
             raise UserError("http:// 또는 https://로 시작하는 링크를 입력해 주세요.")
 
 
-def ticket_channel_name(ticket, *, closed=False):
+def ticket_icon(ticket):
+    if ticket["kind"] == "commission":
+        return {"gfx": "🎨", "animation": "🎞️"}.get(json.loads(ticket["fields"])["_field"], "📩")
+    return {"feedback": "💬", "partner": "🤝", "developer": "📝"}.get(ticket["kind"], "🎫")
+
+
+def ticket_channel_name(ticket, *, closed=False, icons=False):
     kind = ticket['kind']
     if kind == 'commission':
         field = json.loads(ticket['fields'])['_field']
         if field not in ALL_FIELDS:
             raise UserError('의뢰 분야를 확인해 주세요.')
         kind = field
-    return f"{'종료-' if closed else ''}{kind}-{ticket['id']:04d}"
+    prefix = ticket_icon(ticket) + "・" if icons else ""
+    return f"{prefix}{'종료-' if closed else ''}{kind}-{ticket['id']:04d}"
 
 
 class Tickets:
@@ -134,7 +141,7 @@ class Tickets:
                     expected[developer] = access()
             category = await ticket_category(guild, self.store, kind=ticket["kind"])
             channel = await guild.create_text_channel(
-                ticket_channel_name(ticket), category=category, topic=marker,
+                ticket_channel_name(ticket, icons=await self.store.get(guild.id, ICONS_KEY)), category=category, topic=marker,
                 overwrites=expected,
                 reason=f"DDH {KINDS[ticket['kind']]} #{ticket['id']}",
             )
@@ -176,11 +183,14 @@ class Tickets:
             from ddh.commissions import status_panel
             await status_panel(self.bot, guild, channel, ticket)
 
-    async def current(self, guild, channel_id):
+    async def current(self, guild, channel_id, *, repairing=False):
         await self.ready(guild)
         ticket = await self.store.channel_ticket(guild.id, channel_id)
         if not ticket or ticket["state"] != "open":
             raise UserError("진행 중인 DDH 문의 티켓에서만 사용할 수 있습니다.")
+        if (not repairing and ticket["kind"] == "commission"
+                and await self.store.get(guild.id, f"commission:assignment:{ticket['id']}")):
+            raise UserError(f"담당자 변경이 중단됐습니다. 운영진이 같은 대상에게 /ddh assign을 다시 실행해 주세요. (티켓 #{ticket['id']})")
         return ticket
 
     async def review(self, guild, channel, reviewer, approved, reason):
