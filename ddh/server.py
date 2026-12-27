@@ -1,7 +1,7 @@
 """Repeatable provisioning of explicitly managed DDH resources."""
 import discord
 
-from ddh.blueprint import (CATEGORIES, CHANNELS, ROLE_ALIASES, ROLES, overwrites, commission_hub_overwrites,
+from ddh.blueprint import (CATEGORIES, CHANNELS, DESCRIPTION, FIELDS, ROLE_ALIASES, ROLES, overwrites, commission_hub_overwrites,
                            role_permissions, strict_readonly_overwrites)
 
 REQUIRED_PERMISSIONS = (
@@ -103,18 +103,19 @@ async def find_forum_resource(guild, store, spec):
 
 
 def forum_tags(spec):
+    focus = tuple(FIELDS.values())
     if spec.key == "hiring":
-        names = ("유급", "협의", "팀원모집", "모집완료")
+        names = (*focus, "유급", "협의", "팀원모집", "모집완료")
     elif spec.key == "questions":
-        names = ("Studio", "스크립팅", "아트·디자인", "기타", "해결")
+        names = (*focus, "Studio", "아트·디자인", "기타", "해결")
     elif spec.key == "ideas":
         names = ("게임", "커뮤니티", "협업", "기타")
     elif spec.key == "commissions":
-        names = ("GFX", "UI", "복장", "VFX", "모델링", "빌딩", "애니메이션", "스크립팅", "모집완료")
+        names = (*focus, "모집완료")
     elif spec.key == "pictures":
-        names = ("작품", "제작과정", "피드백")
+        names = (*focus, "작품", "제작과정", "피드백")
     elif spec.key == "portfolio":
-        names = ("GFX", "UI", "복장", "VFX", "모델링", "빌딩", "애니메이션", "스크립팅", "의뢰가능")
+        names = (*focus, "의뢰가능")
     else:
         names = ("포트폴리오", "의뢰가능", "작업중", "의뢰마감")
     return [discord.ForumTag(name=name) for name in names]
@@ -227,7 +228,7 @@ async def provision(guild, store, settings):
                     channel = await guild.create_voice_channel(**params, overwrites=policy)
                 else:
                     channel = await guild.create_text_channel(
-                        **params, overwrites=policy, topic=spec.topic or "Dial Dev Hub · Roblox 개발자 커뮤니티",
+                        **params, overwrites=policy, topic=spec.topic or DESCRIPTION,
                         slowmode_delay=0 if spec.policy in ("readonly", "log") else 10,
                         news=spec.news and news_supported)
         news_pending |= spec.news and channel.type != discord.ChannelType.news

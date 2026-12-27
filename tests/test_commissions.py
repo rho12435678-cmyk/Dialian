@@ -33,14 +33,14 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
         # These fixtures represent an installation after the requested copy rollout,
         # with this edition's optional announcement explicitly paused.
         await self.bot.store.set(self.guild.id, 'requested-copy:1.4.0', True)
-        await self.bot.store.set(self.guild.id, 'release:1.5.2:enabled', False)
+        await self.bot.store.set(self.guild.id, 'release:1.6.0:enabled', False)
         await provision(self.guild, self.bot.store, self.bot.settings)
         await self.bot.store.set(self.guild.id, 'setup_complete', True)
         self.roles = await roles_for(self.guild, self.bot.store)
         self.member = self.guild.member(21, [self.roles['member']])
         self.staff = self.guild.member(22, [self.roles['staff']])
         self.gfx = self.guild.member(23, [self.roles['member'], self.roles['developer'], self.roles['field:gfx']])
-        self.other = self.guild.member(24, [self.roles['member'], self.roles['developer'], self.roles['field:ui']])
+        self.other = self.guild.member(24, [self.roles['member'], self.roles['developer'], self.roles['field:animation']])
         self.visitor = self.guild.member(25)
         await install(self.bot, self.guild)
 
@@ -198,7 +198,7 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
         await picker.turn_page(interaction, 1)
         self.assertEqual(len(next(i for i in picker.children if isinstance(i, CommissionDeveloperSelect)).options), 1)
         self.assertTrue(picker.next_page.disabled)
-        empty = CommissionDeveloperView(self.bot, self.member.id, 'vfx', [])
+        empty = CommissionDeveloperView(self.bot, self.member.id, 'animation', [])
         self.assertFalse(any(isinstance(item, CommissionDeveloperSelect) for item in empty.children))
         self.assertIn('운영진', empty.prompt())
         async def failing_members(**kwargs):
@@ -255,8 +255,8 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(channel.permissions_for(replacement).view_channel)
         self.assertNotIn('123456', str([m.embeds[0].to_dict() for m in channel.messages]))
 
-    async def test_forms_cover_eight_fields_and_validate_tampering(self):
-        self.assertEqual(len(FIELDS), 8)
+    async def test_forms_cover_active_fields_and_validate_tampering(self):
+        self.assertEqual(set(FIELDS), {'gfx', 'animation'})
         labels = set()
         for field in FIELDS:
             form = CommissionModal(self.bot, field)
@@ -265,7 +265,7 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(len(item.label) <= 45 for item in form.children))
             labels.add(form.children[1].label)
             validate_commission(self.payload(field))
-        self.assertEqual(len(labels), 8)
+        self.assertEqual(len(labels), 2)
         for payload in ({'_field': 'unknown'}, {'_field': 'gfx'}, {**self.payload(), 'extra': 'x'}):
             with self.assertRaises(UserError):
                 validate_commission(payload)

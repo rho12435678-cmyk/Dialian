@@ -8,6 +8,7 @@ from ddh.content import guide
 from ddh.server import channel_for, require_guild
 
 KST = ZoneInfo("Asia/Seoul")
+CHAT_GUIDE_KEY = "owner:chat_guide_enabled"
 OWNER_NOTICES_KEY = "owner:notices_enabled"
 
 
@@ -25,6 +26,8 @@ async def publish_due(bot, guild, now=None, *, chat=False):
         return False
     now = now or datetime.now(timezone.utc)
     if chat:
+        if not await bot.store.get(guild.id, CHAT_GUIDE_KEY, True):
+            return False
         day = due_date(now, date(2026, 11, 22), 18, 2)
     else:
         if not await bot.store.get(guild.id, OWNER_NOTICES_KEY, False):

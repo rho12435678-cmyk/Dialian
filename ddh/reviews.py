@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import discord
 
-from ddh.blueprint import FIELDS
+from ddh.blueprint import ALL_FIELDS
 from ddh.clients import grant_client
 from ddh.commissions import ensure_private, manager
 from ddh.content import embed
@@ -173,7 +173,7 @@ async def deliver_review(bot, guild, row):
         return row
     channel = await review_channel(bot, guild, row['channel_id'])
     stars = '★' * row['rating'] + '☆' * (5 - row['rating'])
-    card = embed(f"{FIELDS[row['field']]} 제작 후기 · {row['rating']}/5점",
+    card = embed(f"{ALL_FIELDS[row['field']]} 제작 후기 · {row['rating']}/5점",
                  f"**{stars}**  ·  납품 완료 의뢰 #{row['ticket_id']:04d}")
     card.add_field(name='신청자', value=f"<@{row['owner_id']}>")
     card.add_field(name='담당 개발자', value=f"<@{row['developer_id']}>")
@@ -188,7 +188,7 @@ async def deliver_review(bot, guild, row):
     row = await bot.store.commission_review(guild.id, row['ticket_id'])
     await deliver_receipt(bot, guild, row)
     await bot.operations.record(guild, f"**의뢰 후기 등록 · #{row['ticket_id']}**\n작성자: <@{row['owner_id']}>\n"
-        f"담당 개발자: <@{row['developer_id']}> · {FIELDS[row['field']]} · {row['rating']}/5점",
+        f"담당 개발자: <@{row['developer_id']}> · {ALL_FIELDS[row['field']]} · {row['rating']}/5점",
         key=f"review:published:{row['ticket_id']}")
     return await bot.store.commission_review(guild.id, row['ticket_id'])
 
@@ -210,7 +210,7 @@ async def deliver_receipt(bot, guild, row):
         from ddh.review_views import ReviewReceiptView
         url = f"https://discord.com/channels/{guild.id}/{row['channel_id']}/{row['message_id']}"
         card = embed('✅ 별점 후기 작성 완료',
-            f"**신청자:** <@{row['owner_id']}>\n**개발자:** <@{row['developer_id']}> · {FIELDS[row['field']]}\n"
+            f"**신청자:** <@{row['owner_id']}>\n**개발자:** <@{row['developer_id']}> · {ALL_FIELDS[row['field']]}\n"
             f"**별점:** {'⭐' * row['rating']} ({row['rating']}/5점)\n"
             + ('종료된 의뢰입니다. 후기 원문을 확인할 수 있습니다.' if ticket['state'] == 'closed'
                else '후기를 확인한 담당 개발자·운영진이 아래 버튼을 누르면 티켓 채널이 즉시 삭제됩니다.'))

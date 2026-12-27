@@ -49,7 +49,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         # These fixtures represent an installation after the requested copy rollout,
         # with this edition's optional announcement explicitly paused.
         await self.bot.store.set(self.guild.id, 'requested-copy:1.4.0', True)
-        await self.bot.store.set(self.guild.id, 'release:1.5.2:enabled', False)
+        await self.bot.store.set(self.guild.id, 'release:1.6.0:enabled', False)
         await provision(self.guild, self.bot.store, self.settings)
         await self.bot.store.set(self.guild.id, "setup_complete", True)
         await self.bot.store.set(self.guild.id, "setup_at", "2026-11-12T00:00:00+00:00")
@@ -62,7 +62,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         return self.guild.get_channel(await self.bot.store.get(self.guild.id, f"channel:{key}"))
 
     def payload(self):
-        return {"_fields": ["gfx", "vfx"], "Roblox 사용자명·프로필": "Dial",
+        return {"_fields": ["gfx", "animation"], "Roblox 사용자명·프로필": "Dial",
                 "포트폴리오 링크": "https://example.com/works", "경력·도구·본인 담당 부분": "Blender, 본인 작업"}
 
     async def test_security_api_failure_reports_exact_stage_and_keeps_incomplete(self):
@@ -760,12 +760,12 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         portfolio = await self.channel("portfolio")
         voice = await self.channel("lounge")
         gfx = self.guild.member(6, [self.roles["member"], self.roles["developer"], self.roles["field:gfx"]])
-        vfx = self.guild.member(7, [self.roles["member"], self.roles["developer"], self.roles["field:vfx"]])
+        animation = self.guild.member(7, [self.roles["member"], self.roles["developer"], self.roles["field:animation"]])
         self.assertTrue(general.permissions_for(self.visitor).view_channel)
         self.assertFalse(general.permissions_for(self.visitor).send_messages)
         self.assertTrue(general.permissions_for(self.member).send_messages)
         self.assertFalse(rules.permissions_for(self.member).send_messages)
-        self.assertTrue(portfolio.permissions_for(vfx).send_messages)
+        self.assertTrue(portfolio.permissions_for(animation).send_messages)
         self.assertTrue(portfolio.permissions_for(gfx).send_messages)
         self.assertFalse(voice.permissions_for(self.visitor).connect)
         self.assertTrue(voice.permissions_for(self.member).connect)
@@ -814,10 +814,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UserError):
             await self.bot.tickets.review(self.guild, channel, self.member, True, "self")
         await self.bot.tickets.review(self.guild, channel, self.staff, True, "본인 작품 확인")
-        for key in ("developer", "field:gfx", "field:vfx"):
+        for key in ("developer", "field:gfx", "field:animation"):
             self.assertIn(self.roles[key], self.member.roles)
         self.assertNotIn(self.roles["staff"], self.member.roles)
-        self.assertNotIn(self.roles["field:ui"], self.member.roles)
+        self.assertNotIn("field:ui", self.roles)
         with self.assertRaises(UserError):
             await self.bot.tickets.review(self.guild, channel, self.staff, False, "second")
 
@@ -1485,7 +1485,7 @@ class PureTests(unittest.TestCase):
         self.assertNotIn("rho12435678", visible)
         self.assertNotIn("https://", visible)
         self.assertNotIn(revision, visible)
-        self.assertIn("총 3명", visible)
+        self.assertIn("애니메이션", visible)
 
     def test_release_notes_never_repeat_untrusted_commit_messages(self):
         revision = "4" * 40
@@ -1518,7 +1518,7 @@ class PureTests(unittest.TestCase):
         with self.assertRaises(UserError):
             validate_payload("developer", {"_fields": ["staff"], "Roblox 사용자명·프로필": "x",
                                            "포트폴리오 링크": "https://example.com", "경력·도구·본인 담당 부분": "x"})
-        self.assertEqual(len(FIELDS), 8)
+        self.assertEqual(set(FIELDS), {"gfx", "animation"})
 
     def test_config_fails_closed_without_new_guild(self):
         with patch.dict(os.environ, {"TOKEN": "test"}, clear=True), patch("config.load_dotenv"):

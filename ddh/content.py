@@ -1,6 +1,7 @@
 """Community copy and durable, restart-safe panels."""
 import discord
 
+from ddh.blueprint import DESCRIPTION
 from ddh.server import UserError, channel_for
 
 ORANGE = 0xF39C12
@@ -86,16 +87,16 @@ async def guide(guild, store):
 
     card = discord.Embed(
         title="🌐 DDH · 시작 가이드",
-        description="Roblox 개발자가 작품을 공유하고, 게임 제작자가 필요한 개발자와 협업 파트너를 찾는 커뮤니티입니다.",
+        description=DESCRIPTION,
         colour=0x5865F2,
     )
     card.add_field(name="① 인증하고 참여하기", value=(
         f"{await link('verification')}에서 인증 → {await link('rules')} 확인\n"
-        f"대화 {await link('general')} · 개발 질문 {await link('questions')}"), inline=False)
-    card.add_field(name="② 개발자 찾기 · 작품 알리기", value=(
+        f"대화 {await link('general')} · 배움과 질문 {await link('questions')} · 작품 공유 {await link('pictures')}"), inline=False)
+    card.add_field(name="② 작가 찾기 · 작품 알리기", value=(
         f"**구인·구직** {await link('hiring')} — 인증된 멤버·개발자 모두 참여\n"
         f"**포트폴리오** {await link('portfolio')} — 승인된 개발자가 게시, 멤버는 열람·댓글\n"
-        f"**개발자 신청** {await link('support_panel')} — GFX·UI·복장·스크립팅·VFX·빌딩·모델링·애니메이션"), inline=False)
+        f"**개발자 신청** {await link('support_panel')} — GFX 디자이너 · 애니메이터"), inline=False)
     card.add_field(name="③ 작품 제작 의뢰", value=(
         f"{await link('commission_panel')} → 분야·개발자 선택 → 비공개 티켓 상담\n"
         "금액·납기·수정 조건을 합의하고 진행하세요. 완료 후 별점 후기를 남길 수 있습니다."), inline=False)
@@ -280,7 +281,7 @@ async def configure_verification_entry(bot, guild, verification):
 
     await upsert_panel(
         verification, bot.store, "verification",
-        embed("DDH 멤버 인증", "DDH는 Roblox 개발자와 게임 제작자를 연결하는 커뮤니티입니다.\n\n"
+        embed("DDH 멤버 인증", f"{DESCRIPTION}\n\n"
               "**인증 전 확인**\n"
               "• 서로 존중하고 괴롭힘·도배·무단 광고를 하지 마세요.\n"
               "• 본인 작품만 게시하고 도용·사칭을 하지 마세요.\n"
@@ -300,7 +301,7 @@ async def publish_support(bot, guild):
     commission_hint = f"**작품 제작 의뢰**는 {hub.mention}에서 신청 방법·가격 안내를 확인하고 접수하세요.\n\n" if hub else ""
     card = embed("DDH 문의·신청",
         commission_hint
-        + "**개발자 신청** — 분야 선택 후 작업물을 티켓에 첨부할 수 있습니다.\n"
+        + "**개발자 신청** — GFX와 애니메이션 중 한 분야 또는 두 분야를 선택한 후 작업물을 티켓에 첨부할 수 있습니다.\n"
         "**파트너 문의 / 서버 피드백 / 거래·도용 신고**는 아래에서 접수하세요.\n\n"
         "일반 문의는 신청자·운영진만 열람합니다. 일반 신청자는 직접 종료할 수 없으며 운영진이 종료합니다.\n"
         "문의 종료 시 채널이 삭제되고 신청·처리 기록은 내부 DB에 남습니다.")

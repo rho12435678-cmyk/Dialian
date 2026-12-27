@@ -13,7 +13,6 @@ from pathlib import Path
 import discord
 
 from ddh import __version__
-from ddh.clients import client_role
 from ddh.server import UserError, channel_for, require_guild, roles_for
 
 log = logging.getLogger(__name__)
@@ -22,8 +21,7 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 RELEASE_ID = __version__
 RELEASE_NOTICES_KEY = f"release:{RELEASE_ID}:enabled"
 RELEASE_SENT_KEY = f"release:{RELEASE_ID}:sent"
-# Owner explicitly requested this release notice again. Previous paused
-# releases stay paused; a new commit SHA alone never triggers another post.
+# Every new edition needs a separate owner opt-in.
 RELEASE_ANNOUNCEMENTS_ALLOWED = True
 
 
@@ -51,18 +49,15 @@ def deployed_revision():
 def release_embed(previous=None, revision=None, member_role=None, marker=None):
     """Reviewed user-facing benefits, not guessed Git changes or speed claims."""
     card = discord.Embed(
-        title=f"Dialian v{RELEASE_ID} · 초대 이벤트 집계 안내",
+        title=f"Dialian v{RELEASE_ID} · Roblox GFX와 애니메이션",
         description=(f"{member_role.mention}\n" if member_role else "") +
-                    "초대 순위는 초대자 계정별로 집계합니다.",
+                    "DDH에서 GFX와 애니메이션을 함께 배우고 작품을 공유하세요.",
         colour=0xF39C12, timestamp=datetime.now(timezone.utc),
     )
     changes = (
-        ("내 초대는 어떻게 합산되나요?", "내 링크 A로 2명, 링크 B로 1명이 새로 가입하면 총 3명입니다. "
-         "봇·재가입은 제외됩니다. 이벤트 순위표의 **내 초대 링크**에서 링크와 내 확정 점수를 확인하세요."),
-        ("순위 반영이 늦을 때", "가입과 링크 사용 기록이 어긋나면 최대 2분간 다시 확인합니다. "
-         "순위표에 최근 조회 시각과 확인이 필요한 신규 가입 건수가 표시됩니다."),
-        ("이전 초대가 빠졌다면", "초대받은 분의 Discord 이름과 대략적인 가입 시각을 운영진에게 알려 주세요. "
-         "운영진이 입장 기록과 초대 링크 사용 내역을 대조합니다."),
+        ("작품과 피드백", "작품 공유에 이미지나 영상을 올리고 질문 포럼에서 제작 방법을 나눠 보세요."),
+        ("개발자 신청", "문의에서 GFX 또는 애니메이션을 선택하세요. 두 분야 모두 지원할 수도 있습니다."),
+        ("커미션", "포트폴리오를 살펴보고 의뢰안내에서 분야와 작가를 선택하세요. 기존 의뢰는 원래 티켓에서 계속 진행합니다."),
     )
     for name, value in changes:
         card.add_field(name=name, value=value, inline=False)
@@ -120,7 +115,7 @@ async def publish_release(bot, guild):
     if not release_announcements_allowed() or not await bot.store.get(guild.id, 'setup_complete', False):
         return False
     async with bot.update_lock:
-        if not await bot.store.get(guild.id, RELEASE_NOTICES_KEY, True):
+        if not await bot.store.get(guild.id, RELEASE_NOTICES_KEY, False):
             return False
         if await bot.store.get(guild.id, RELEASE_SENT_KEY, False):
             return False
@@ -140,8 +135,6 @@ async def publish_release(bot, guild):
             raise UserError('업데이트를 받을 멤버 역할 설정을 확인해 주세요.')
         if not (member.mentionable or channel.permissions_for(guild.me).mention_everyone):
             raise UserError('업데이트 채널에서 Dialian에 멤버 역할 멘션 권한이 필요합니다.')
-        async with bot.mutation_lock:
-            await client_role(bot, guild)
         message = await channel.send(content=member.mention, embed=release_embed(member_role=member, marker=marker),
             allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[member], replied_user=False))
         await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)

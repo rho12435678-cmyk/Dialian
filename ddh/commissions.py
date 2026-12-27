@@ -4,7 +4,7 @@ import re
 
 import discord
 
-from ddh.blueprint import FIELDS, access, overwrites
+from ddh.blueprint import ALL_FIELDS, FIELDS, RETIRED_FIELDS, access, overwrites
 from ddh.content import embed, upsert_panel
 from ddh.operations import person, private_channel
 from ddh.server import UserError, channel_for, is_staff, require_guild, roles_for
@@ -12,12 +12,6 @@ from ddh.server import UserError, channel_for, is_staff, require_guild, roles_fo
 # Three short inputs per field; references may be attached after opening the ticket.
 BRIEFS = {
     "gfx": ("장면·인물·분위기", "해상도·사용처·참고 이미지"),
-    "ui": ("화면 목록·기능·디자인 스타일", "기기·해상도·소스 파일·구현 범위"),
-    "clothing": ("상의·하의·종류·수량", "색상·로고·참고 디자인"),
-    "scripting": ("기능·기대 동작·현재 환경", "기존 코드 연동·테스트·납품 범위"),
-    "vfx": ("효과 종류·연출·지속 시간", "색상·성능 조건·참고 영상"),
-    "building": ("맵 테마·규모·구역 구성", "참고 자료·최적화·납품 범위"),
-    "modeling": ("모델 종류·수량·용도", "폴리곤·텍스처·리깅·파일 형식"),
     "animation": ("동작 목록·길이·루프 여부", "R6·R15·리그·참고 영상"),
 }
 STAGES = {"received": "접수·담당자 대기", "assigned": "담당자 배정", "quoted": "견적 안내",
@@ -25,7 +19,7 @@ STAGES = {"received": "접수·담당자 대기", "assigned": "담당자 배정"
 
 
 def form_labels(field):
-    if field not in BRIEFS:
+    if not isinstance(field, str) or field not in FIELDS:
         raise UserError("지원하는 개발 분야를 선택해 주세요.")
     return ("프로젝트·의뢰 제목", *BRIEFS[field])
 
@@ -43,7 +37,7 @@ def validate_commission(fields):
 
 def eligible_developer(member, roles, field=None):
     has_field = roles[f"field:{field}"] in member.roles if field else (
-        roles["developer"] in member.roles or any(roles[f"field:{key}"] in member.roles for key in FIELDS))
+        roles["developer"] in member.roles or any(roles[f"field:{key}"] in member.roles for key in ALL_FIELDS if f"field:{key}" in roles))
     return (not member.bot and not member.pending and not member.is_timed_out()
             and roles["member"] in member.roles and has_field)
 
@@ -71,6 +65,15 @@ async def developer_member(bot, guild, user_id, field=None):
     except discord.NotFound as error:
         raise UserError("선택한 개발자가 서버에 없습니다. 분야와 개발자를 다시 선택해 주세요.") from error
     roles = await roles_for(guild, bot.store)
+    # Archived field roles are optional for unrelated work. Only their tracked
+    # identity can authorize an existing ticket or account.
+    for key in RETIRED_FIELDS:
+        if field is None or field == key:
+            role = guild.get_role(await bot.store.get(guild.id, f"role:field:{key}", 0))
+            if role and not role.is_default() and not role.managed:
+                roles[f"field:{key}"] = role
+    if field is not None and f"field:{field}" not in roles:
+        raise UserError("기존 의뢰의 분야 역할 연결을 확인해 주세요.")
     if not eligible_developer(member, roles, field):
         raise UserError("인증을 완료한 해당 분야 개발자만 사용할 수 있습니다.")
     return member
@@ -178,14 +181,14 @@ async def assign(bot, guild, channel, actor, developer):
         ticket.update(assigned_id=developer.id, stage=stage)
         await status_panel(bot, guild, channel, ticket)
         await bot.store.set(guild.id, journal_key, None)
-        await bot.operations.record(guild, f"**의뢰 담당자 배정 · #{ticket['id']}**\n운영진: {person(actor)}\n담당 개발자: {person(developer)}\n분야: {FIELDS[field]} · {channel.mention}")
+        await bot.operations.record(guild, f"**의뢰 담당자 배정 · #{ticket['id']}**\n운영진: {person(actor)}\n담당 개발자: {person(developer)}\n분야: {ALL_FIELDS[field]} · {channel.mention}")
 
 
 async def status_panel(bot, guild, channel, ticket):
     from ddh.commission_views import CommissionActions
     field = json.loads(ticket['fields'])['_field']
     assignee = f"<@{ticket['assigned_id']}>" if ticket.get('assigned_id') else '운영진 배정 대기'
-    card = embed(f"{FIELDS[field]} 의뢰 #{ticket['id']} · 진행 현황",
+    card = embed(f"{ALL_FIELDS[field]} 의뢰 #{ticket['id']} · 진행 현황",
         f"**담당 개발자:** {assignee}\n**상태:** {STAGES.get(ticket.get('stage'), STAGES['received'])}\n\n"
         "**담당자·운영진** 계좌 전송 `/ddh account-send` · 납품 완료 `/ddh complete`\n"
         "**신청자** 완료 후 `/ddh review`로 후기 작성\n"

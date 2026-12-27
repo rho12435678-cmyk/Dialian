@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import discord
 
-from ddh.blueprint import FIELDS, KINDS, access, overwrites
+from ddh.blueprint import ALL_FIELDS, FIELDS, KINDS, access, overwrites
 from ddh.channels import fetch_supported_channels
 from ddh.content import embed, upsert_panel
 from ddh.operations import person, private_channel
@@ -33,7 +33,8 @@ def validate_payload(kind, fields):
         raise UserError("입력 내용이 너무 깁니다.")
     if kind == "developer":
         selected = fields.get("_fields", [])
-        if not isinstance(selected, list) or not selected or set(selected) - FIELDS.keys():
+        if not isinstance(selected, list) or not selected or any(
+                not isinstance(key, str) or key not in FIELDS for key in selected) or len(set(selected)) != len(selected):
             raise UserError("지원할 개발 분야를 선택해 주세요.")
     link_key = {"partner": "초대 링크", "developer": PORTFOLIO_LINK}.get(kind)
     links = str(fields.get(link_key, "")).split() if link_key else []
@@ -53,7 +54,7 @@ def ticket_channel_name(ticket, *, closed=False):
     kind = ticket['kind']
     if kind == 'commission':
         field = json.loads(ticket['fields'])['_field']
-        if field not in FIELDS:
+        if field not in ALL_FIELDS:
             raise UserError('의뢰 분야를 확인해 주세요.')
         kind = field
     return f"{'종료-' if closed else ''}{kind}-{ticket['id']:04d}"
@@ -151,7 +152,7 @@ class Tickets:
         from ddh.views import TicketActions
         fields = json.loads(ticket["fields"])
         if ticket['kind'] == 'commission':
-            card = embed(f"{FIELDS[fields['_field']]} 의뢰 #{ticket['id']} · 신청 내용",
+            card = embed(f"{ALL_FIELDS[fields['_field']]} 의뢰 #{ticket['id']} · 신청 내용",
                 f"**신청자:** <@{ticket['owner_id']}>\n추가 자료는 여기에 첨부하고 담당자와 상담해 주세요.")
         else:
             attachment_guide = (
@@ -167,7 +168,7 @@ class Tickets:
             if key in ("_developer", "_field"):
                 continue
             if key == "_fields":
-                card.add_field(name="지원 분야", value=" / ".join(FIELDS[f] for f in value), inline=False)
+                card.add_field(name="지원 분야", value=" / ".join(ALL_FIELDS[f] for f in value), inline=False)
             elif key != PORTFOLIO_LINK or value:
                 card.add_field(name=key, value=value or "미입력", inline=False)
         await upsert_panel(channel, self.store, f"ticket:{ticket['id']}", card, view=None if ticket["kind"] == "commission" else TicketActions(self.bot))
@@ -196,6 +197,10 @@ class Tickets:
             if ticket["decision"] not in ("pending", "approving"):
                 raise UserError("이미 심사가 완료된 신청입니다.")
             if approved:
+                if ticket["kind"] == "developer" and ticket["decision"] == "pending":
+                    selected = json.loads(ticket["fields"])["_fields"]
+                    if any(key not in FIELDS for key in selected):
+                        raise UserError("이전 분야가 포함된 신청입니다. 기존 기록을 확인하고 GFX·애니메이션으로 다시 신청해 주세요.")
                 if ticket["decision"] == "pending":
                     # Journal intent before any role grant. A partial grant cannot
                     # subsequently be marked rejected while leaving roles behind.
@@ -216,7 +221,10 @@ class Tickets:
             log.exception("Review saved, result delivery failed for ticket %s", ticket["id"])
 
     async def finish_approval(self, guild, channel, ticket):
-        roles = await roles_for(guild, self.store)
+        keys = ["member", "partner"] if ticket["kind"] == "partner" else [
+            "member", "developer", *[f"field:{f}" for f in json.loads(ticket["fields"])["_fields"]]]
+        # Complete approvals already journaled before the change.
+        roles = await roles_for(guild, self.store, keys=keys)
         try:
             member = await guild.fetch_member(ticket["owner_id"])
         except discord.NotFound:
@@ -226,8 +234,6 @@ class Tickets:
             return "반려"
         if member.pending or member.is_timed_out() or roles["member"] not in member.roles:
             raise UserError("신청자의 멤버 인증과 이용 상태를 확인한 뒤 승인을 다시 시도해 주세요.")
-        keys = ["member", "partner"] if ticket["kind"] == "partner" else [
-            "member", "developer", *[f"field:{f}" for f in json.loads(ticket["fields"])["_fields"]]]
         grants = [roles[key] for key in keys]
         if any(r >= guild.me.top_role or r.managed or unsafe_role_permissions(r) for r in grants):
             raise UserError("지급할 역할의 권한·순서를 점검해 주세요. 봇 역할이 대상 역할보다 높아야 합니다.")

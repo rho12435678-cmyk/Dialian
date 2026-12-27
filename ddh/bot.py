@@ -14,7 +14,7 @@ from ddh.cleanup import cleanup_legacy
 from ddh.content import publish_panels
 from ddh.invite_event import InviteEvent, InviteEventView
 from ddh.layout import cosmetic_layout
-from ddh.notices import OWNER_NOTICES_KEY, publish_due
+from ddh.notices import CHAT_GUIDE_KEY, OWNER_NOTICES_KEY, publish_due
 from ddh.operations import Operations, private_channel
 from ddh.permissions import operator_migration
 from ddh.security import configure_security
@@ -29,7 +29,7 @@ from ddh.commission_views import AccountModal, CommissionActions, CommissionEntr
 from ddh.commissions import account_actor, assign, install, progress, remove_account, send_account
 from ddh.reviews import configure_reviews, recover_reviews, request_review_by_command
 from ddh.review_views import ReviewReceiptView, ReviewRequestView, open_review
-from ddh.readability import apply_requested_copy, refresh_close_controls
+from ddh.focus import reform
 
 log = logging.getLogger(__name__)
 
@@ -293,8 +293,13 @@ class DDHCommands(app_commands.Group):
     @app_commands.command(name="notices", description="소유자가 정기 안내 공지 켜기 또는 끄기")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
-    async def notices(self, interaction: discord.Interaction, enabled: bool):
+    @app_commands.describe(chat="True면 기존 일반 채팅 가이드만 변경, 생략하면 공지 채널만 변경")
+    async def notices(self, interaction: discord.Interaction, enabled: bool, chat: bool = False):
         self.owner(interaction)
+        if chat:
+            await self.bot.store.set(interaction.guild.id, CHAT_GUIDE_KEY, enabled)
+            await reply(interaction, f"채팅 가이드 {'켜짐' if enabled else '꺼짐'} · 격일 한국 시간 18시")
+            return
         await self.bot.store.set(interaction.guild.id, OWNER_NOTICES_KEY, enabled)
         await reply(interaction, f"자동 공지 {'켜짐' if enabled else '꺼짐'} · "
                     f"한국 시간 {self.bot.settings.notice_hour}시 / {self.bot.settings.notice_interval_days}일 간격")
@@ -320,7 +325,8 @@ class DDHCommands(app_commands.Group):
         require_guild(interaction.guild, self.bot.settings)
         ready = await self.bot.store.get(interaction.guild.id, "setup_complete", False)
         notices = await self.bot.store.get(interaction.guild.id, OWNER_NOTICES_KEY, False)
-        updates = release_announcements_allowed() and await self.bot.store.get(interaction.guild.id, RELEASE_NOTICES_KEY, True)
+        chat = await self.bot.store.get(interaction.guild.id, CHAT_GUIDE_KEY, True)
+        updates = release_announcements_allowed() and await self.bot.store.get(interaction.guild.id, RELEASE_NOTICES_KEY, False)
         security = await self.bot.store.get(interaction.guild.id, "security_complete", False)
         news_pending = await self.bot.store.get(interaction.guild.id, "news_format_pending", False)
         failure = None
@@ -337,7 +343,7 @@ class DDHCommands(app_commands.Group):
                 details += f"\n최근 인증 오류: {verification_error}"
         await reply(interaction, f"Dialian · DDH v{__version__}\n서버 구성: {'완료' if ready else '미완료'}\n보안 설정: {'완료' if security else '미완료'}{details}\n"
                     f"공지형식: {'커뮤니티 활성화 필요' if news_pending else '설정 완료'}\n"
-                    f"정기 안내: {'켜짐' if notices else '꺼짐'}\n이번 업데이트 공지: {'켜짐' if updates else '꺼짐'} · 멤버 역할 1회 멘션\n시작 시각: {self.bot.started_at}\n"
+                    f"채팅 가이드: {'켜짐' if chat else '꺼짐'}\n정기 안내: {'켜짐' if notices else '꺼짐'}\n이번 업데이트 공지: {'켜짐' if updates else '꺼짐'} · 멤버 역할 1회 멘션\n시작 시각: {self.bot.started_at}\n"
                     "문의는 문의·신청 패널을 이용해 주세요.")
 
 
@@ -405,6 +411,7 @@ class Dialian(discord.Client):
         self.tree.add_command(DDHCommands(self), guild=target)
         self.tree.add_command(commission_help, guild=target)
         self.tree.add_command(invite_recover, guild=target)
+        self.tree.add_command(reform, guild=target)
         synced = await self.tree.sync(guild=target)
         self.ddh_command_id = next((c.id for c in synced if c.name == "ddh"), None)
         self.maintenance.start()
@@ -459,17 +466,11 @@ class Dialian(discord.Client):
             log.error("Configured DDH guild is unavailable; check DDH_GUILD_ID and bot invitation")
             return
         log.info("Dialian connected to DDH guild %s (owner-controlled configuration)", guild.id)
-        # Apply only the owner's newly requested copy refresh once. There is
-        # no general layout/permission/role restoration or repeated panel repair.
         if await self.store.get(guild.id, "setup_complete", False):
             try:
                 await self.invite_event.tick(guild)
             except Exception:
                 log.exception("DDH invite event pending; will retry")
-            try:
-                await apply_requested_copy(self, guild)
-            except Exception:
-                log.exception("DDH requested copy pending; will retry")
             try:
                 await publish_release(self, guild)
             except Exception:
@@ -518,8 +519,6 @@ class Dialian(discord.Client):
                 ("general chat guide", lambda g: publish_due(self, g, chat=True)),
                 ("ticket recovery", self.tickets.recover),
                 ("requested commission reviews", lambda g: recover_reviews(self, g)),
-                ("owner-requested short copy", lambda g: apply_requested_copy(self, g)),
-                ("ticket close controls", lambda g: refresh_close_controls(self, g)),
                 ("owner-enabled scheduled notice", lambda g: publish_due(self, g)),
                 ("owner-requested update announcement", lambda g: publish_release(self, g)),
             ):

@@ -111,9 +111,10 @@ class CommissionDeveloperView(GuardedView):
 
 class CommissionModal(discord.ui.Modal):
     def __init__(self, bot, field, developer_id=None):
+        labels = form_labels(field)
         super().__init__(title=f'{FIELDS[field]} 작품 의뢰', timeout=600)
         self.bot, self.field, self.developer_id = bot, field, developer_id
-        for index, label in enumerate(form_labels(field)):
+        for index, label in enumerate(labels):
             self.add_item(discord.ui.TextInput(label=label, max_length=100 if index == 0 else 900,
                                               required=index < 2, placeholder="링크가 없으면 비워 두고 티켓에 이미지·파일을 첨부해 주세요." if index == 2 else None, style=discord.TextStyle.paragraph if index else discord.TextStyle.short))
 

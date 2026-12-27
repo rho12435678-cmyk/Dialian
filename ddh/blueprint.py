@@ -3,16 +3,23 @@ from dataclasses import dataclass
 
 import discord
 
-FIELDS = {
-    "gfx": "GFX", "ui": "UI", "clothing": "복장", "scripting": "스크립터",
-    "vfx": "VFX", "building": "빌더", "modeling": "모델러", "animation": "애니메이터",
+DESCRIPTION = (
+    "DDH는 Roblox GFX와 애니메이션을 함께 배우는 커뮤니티입니다. "
+    "작품을 공유하고 피드백을 나누세요. 포트폴리오에서 원하는 작가를 찾아 비공개로 제작을 의뢰할 수 있습니다."
+)
+FIELDS = {"gfx": "GFX", "animation": "애니메이션"}
+# Historical tickets and reviews keep their original field IDs.
+RETIRED_FIELDS = {
+    "ui": "UI", "clothing": "복장", "scripting": "스크립터",
+    "vfx": "VFX", "building": "빌더", "modeling": "모델러",
 }
+ALL_FIELDS = {**FIELDS, **RETIRED_FIELDS}
 KINDS = {"partner": "파트너 문의", "feedback": "서버 피드백", "developer": "개발자 신청", "commission": "작품 제작 의뢰"}
 LAYOUT_VERSION = "2026-11-owner-controlled-v4"
 
 # Preserve field-specific verification and ticket approvals, but expose just
 # one portfolio board with field tags to reduce the visible channel list.
-FIELD_ROLE_NAMES = {
+ORIGINAL_FIELD_ROLES = {
     "gfx": "GFX・그래픽",
     "ui": "UI・인터페이스",
     "clothing": "복장・Clothing",
@@ -22,6 +29,7 @@ FIELD_ROLE_NAMES = {
     "modeling": "모델러・Modeler",
     "animation": "애니메이터・Animator",
 }
+FIELD_ROLE_NAMES = {"gfx": "GFX・Designer", "animation": "애니메이션・Animator"}
 ROLES = {
     "staff": ("운영자", 0xE67E22),
     "admin": ("관리자・Admin", 0xD35400),
@@ -38,7 +46,7 @@ ROLE_ALIASES = {
     "developer": ("개발자",),
     "partner": ("파트너",),
     "member": ("멤버",),
-    **{f"field:{key}": (name,) for key, name in FIELDS.items()},
+    **{f"field:{key}": (name, ORIGINAL_FIELD_ROLES[key]) for key, name in FIELDS.items()},
 }
 
 
@@ -87,32 +95,32 @@ CHANNELS = (
             aliases=("시작·규칙", "welcome-and-rules")),
     Channel("guide", "가이드-guide", "info", "readonly",
             aliases=("가이드", "이용안내", "guide"),
-            topic="DDH 소개 · 규칙 동의 · 개발자 등록 · 협업 안내", news=True),
+            topic="Roblox GFX · 애니메이션 시작 가이드 | 학습 · 작품 공유 · 작가 신청 · 의뢰", news=True),
 
     # Announcement channels with permanent bot buttons, no regular user posts.
     Channel("support_panel", "문의-support", "support", "readonly",
-            aliases=("문의·신청",), news=True),
+            aliases=("문의·신청",), topic="GFX 디자이너 · 애니메이터 신청 | 파트너 · 피드백 · 신고", news=True),
     Channel("commission_panel", "의뢰안내-commission", "commissions", "readonly",
-            topic="작품 의뢰 신청 방법 · 가격 안내 · 개발자 선택 · 비공개 의뢰 접수"),
+            topic="GFX · 애니메이션 의뢰 | 포트폴리오 확인 → 작가 선택 → 비공개 상담"),
     Channel("partners", "파트너-partners", "support", "readonly",
             aliases=("파트너-소개",), news=True),
 
     Channel("general", "채팅-chat", "community",
             aliases=("자유채팅", "general")),
     Channel("pictures", "작품공유-showcase", "community", forum=True,
-            aliases=("사진-pics", "작품공유", "작품-공유"), topic="Roblox 작업 이미지·영상·제작 과정 공유"),
-    Channel("questions", "질문-question", "community", forum=True,
-            aliases=("개발질문", "질문-help"),
-            topic="개발 질문: 환경 / 기대 동작 / 오류 / 시도한 방법. 토큰과 개인정보는 지워 주세요."),
+            aliases=("사진-pics", "작품공유", "작품-공유"), topic="GFX 렌더와 애니메이션 영상을 공유하세요. 제작 과정과 피드백을 원하는 부분을 적어 주세요."),
+    Channel("questions", "배움과질문-learning", "community", forum=True,
+            aliases=("개발질문", "질문-help", "질문-question"),
+            topic="GFX 조명·구도·렌더링, 애니메이션 리깅·포즈·타이밍을 함께 배워요. 사용 도구와 시도한 방법을 알려 주세요. 개인정보는 가려 주세요."),
     Channel("ideas", "아이디어-ideas", "community", forum=True,
             topic="게임과 커뮤니티 아이디어: 제안 / 기대 효과 / 필요한 작업"),
 
     Channel("hiring", "구인-hiring", "jobs", forum=True,
             aliases=("구인",),
-            topic="팀원 모집: 프로젝트 / 역할 / 예산·보상 / 기간 / 연락 방법"),
+            topic="GFX 디자이너 · 애니메이터 구인 | 프로젝트 / 역할 / 예산·보상 / 기간 / 연락 방법"),
     Channel("portfolio", "포트폴리오-portfolio", "creators", "developer", forum=True,
             aliases=("포트폴리오",),
-            topic="개발자 전용 포트폴리오: 분야 태그 / 본인 작업 / 가격·의뢰 가능 여부 / 연락 방법. 회원은 댓글과 DM으로 문의 가능합니다."),
+            topic="GFX · 애니메이션 포트폴리오 | 승인된 개발자는 분야 태그, 본인 작품, 의뢰 가능 여부와 연락 방법을 올려 주세요. 멤버는 댓글로 문의할 수 있습니다."),
 
     Channel("lounge", "라운지-voice", "voice", voice=True, aliases=("라운지", "Lounge")),
     Channel("workroom", "작업-work", "voice", voice=True, aliases=("공동작업실",)),
