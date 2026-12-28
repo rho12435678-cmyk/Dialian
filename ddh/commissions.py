@@ -162,11 +162,51 @@ async def transfer_context(bot, guild, channel, actor):
         raise UserError("운영진만 담당자를 교체할 수 있습니다.")
     ticket = await bot.tickets.current(guild, channel.id)
     check_transfer(ticket)
-    await ensure_private(bot, guild, channel, ticket)
+    # Interaction payloads can lack overwrites. Read the actual channel and
+    # defer the decision until the incoming artist has been identified.
+    fresh = await guild.fetch_channel(channel.id)
+    ticket["_visibility"] = await visibility_plan(bot, guild, fresh, ticket)
     return ticket
 
 
-async def assign(bot, guild, channel, actor, developer, *, expected=None, initial_only=False):
+async def visibility_plan(bot, guild, channel, ticket):
+    if not isinstance(channel, discord.TextChannel) or channel.id != ticket['channel_id'] or channel.guild.id != guild.id:
+        raise UserError("원래 의뢰 티켓에서 실행해 주세요.")
+    roles = await roles_for(guild, bot.store)
+    trusted = {roles["staff"].id, roles["admin"].id, guild.me.id, ticket["owner_id"], ticket["assigned_id"]}
+    changes = {}
+    if channel.overwrites_for(guild.default_role).view_channel is not False:
+        changes[guild.id] = "@everyone"
+    for target, rule in channel.overwrites.items():
+        if rule.view_channel is True and target.id not in trusted and target.id != guild.id:
+            changes[target.id] = f"<@&{target.id}>" if isinstance(target, discord.Role) else f"<@{target.id}>"
+    return changes
+
+
+async def repair_visibility(bot, guild, channel, ticket, actor, developer, approved):
+    changes = await visibility_plan(bot, guild, channel, ticket)
+    changes.pop(developer.id, None)
+    if changes != approved:
+        raise UserError("티켓 열람 권한이 바뀌었습니다. /ddh reassign으로 다시 확인해 주세요.")
+    if not changes:
+        return channel
+    if actor.id != (await bot.fetch_guild(guild.id)).owner_id:
+        raise UserError("추가 열람 권한 정리는 서버 소유자만 확정할 수 있습니다.")
+    policy = channel.overwrites
+    policy.setdefault(guild.default_role, discord.PermissionOverwrite()).view_channel = False
+    for target, rule in policy.items():
+        if target.id in changes and target.id != guild.id:
+            rule.view_channel = None
+    # If a ticket inherited public permissions, keep its participants able to see it.
+    roles = await roles_for(guild, bot.store, keys=("staff", "admin"))
+    for target in (guild.me, *roles.values(), discord.Object(id=ticket["owner_id"], type=discord.User)):
+        existing = next((k for k in policy if k.id == target.id), target)
+        policy.setdefault(existing, discord.PermissionOverwrite()).view_channel = True
+    await channel.edit(overwrites=policy, reason=f"DDH 소유자 확인 · 의뢰 #{ticket['id']} 열람 범위 정리")
+    return await guild.fetch_channel(channel.id)
+
+
+async def assign(bot, guild, channel, actor, developer, *, expected=None, initial_only=False, approved=None):
     require_guild(guild, bot.settings)
     async with bot.mutation_lock:
         actor = await guild.fetch_member(actor.id)
@@ -198,6 +238,8 @@ async def assign(bot, guild, channel, actor, developer, *, expected=None, initia
         if developer.id == ticket['owner_id']:
             raise UserError("신청자 본인을 담당 개발자로 배정할 수 없습니다.")
         channel = await guild.fetch_channel(channel.id)
+        if expected is not None and approved is not None:
+            channel = await repair_visibility(bot, guild, channel, ticket, actor, developer, approved)
         await ensure_private(bot, guild, channel, ticket, extra_ids=(previous, developer.id))
         stage = ticket['stage']
         if changed and stage not in ('working', 'revision'):

@@ -195,10 +195,25 @@ class TransferConfirm(GuardedView):
         self.actor_id, self.developer = actor_id, developer
         self.channel_id = ticket['channel_id']
         self.expected = transfer_snapshot(ticket)
+        self.changes = dict(ticket["_visibility"])
+        self.changes.pop(developer.id, None)
+        if self.changes and actor_id != developer.guild.owner_id:
+            raise UserError("이 티켓에 추가 열람 권한이 있습니다. 서버 소유자가 /ddh reassign으로 확인해 주세요.")
+        if self.changes:
+            self.accept.label = "이 티켓 비공개 정리 후 교체"
+            self.accept.style = discord.ButtonStyle.danger
 
     def prompt(self):
         number, previous, stage, _ = self.expected
-        return (f"**의뢰 #{number} · {STAGES[stage]}** · <@{previous}> → <@{self.developer.id}>\n"
+        warning = ""
+        if self.changes:
+            targets = ", ".join(self.changes.values())
+            if len(targets) > 1250:
+                raise UserError("추가 열람 대상이 너무 많습니다. 이 티켓의 채널 권한을 먼저 점검해 주세요.")
+            warning = (f"⚠️ **서버 소유자만 확정 가능** · 채널 보기 권한 확인 대상\n{targets}\n"
+                       "이 티켓에서만 @everyone의 보기를 차단하고 위 추가 대상의 직접 보기 허용을 해제합니다. "
+                       "신청자·운영진·봇의 보기는 허용합니다. 계속 열람해야 하는 사람이 있다면 확정하지 마세요.\n\n")
+        return (warning + f"**의뢰 #{number} · {STAGES[stage]}** · <@{previous}> → <@{self.developer.id}>\n"
                 "새 담당자는 이 티켓의 기존 대화와 파일을 볼 수 있습니다. 이전 담당자의 개별 접근 권한과 "
                 "봇의 기존 견적·계좌 안내를 중지합니다. 운영진 권한은 별개입니다.\n"
                 "제작·검수 단계는 유지하고 견적은 다시 합의합니다. 입금 내역은 자동 이전되지 않습니다.")
@@ -209,7 +224,7 @@ class TransferConfirm(GuardedView):
             raise UserError('교체를 요청한 운영진이 해당 티켓에서만 확정할 수 있습니다.')
         await interaction.response.defer()
         result = await assign(self.bot, interaction.guild, interaction.channel, interaction.user,
-                              self.developer, expected=self.expected)
+                              self.developer, expected=self.expected, approved=self.changes)
         await interaction.edit_original_response(content=result, view=None, allowed_mentions=discord.AllowedMentions.none())
         self.stop()
 

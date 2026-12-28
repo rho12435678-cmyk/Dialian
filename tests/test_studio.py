@@ -241,3 +241,49 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await save_account(b, g, winner, "은행", "567891", "담당자")
         await quote(b, g, c, winner, "5000", "남은 작업")
         self.assertEqual((await b.tickets.current(g, c.id))["stage"], "working")
+
+    async def test_preinvited_replacement_is_not_a_leak(self):
+        c = await self.ticket()
+        await c.set_permissions(self.z, overwrite=discord.PermissionOverwrite(view_channel=True))
+        i = self.interaction(self.staff, c)
+        await open_transfer(self.b, i, self.z)
+        confirm = i.followup.send.await_args.kwargs["view"]
+        self.assertEqual(confirm.changes, {})
+        await confirm.accept.callback(i)
+        self.assertFalse(c.permissions_for(self.a).view_channel)
+        self.assertTrue(c.permissions_for(self.z).view_channel)
+
+    async def test_owner_reviews_exact_public_and_extra_access_before_transfer(self):
+        g, b = self.g, self.b
+        c = await self.ticket()
+        await c.set_permissions(g.default_role, overwrite=discord.PermissionOverwrite(view_channel=True))
+        await c.set_permissions(self.r['member'], overwrite=discord.PermissionOverwrite(view_channel=True, attach_files=False))
+        await c.set_permissions(self.anim, overwrite=discord.PermissionOverwrite(view_channel=True))
+        before = c.overwrites
+        with self.assertRaises(UserError):
+            await open_transfer(b, self.interaction(self.staff, c), self.z)
+        i = self.interaction(self.owner, c)
+        await open_transfer(b, i)
+        picker = i.followup.send.await_args.kwargs["view"]
+        select = next(x for x in picker.children if isinstance(x, CommissionDeveloperSelect))
+        select._values = [str(self.z.id)]
+        await select.callback(i)
+        confirm = i.response.edit_message.await_args.kwargs["view"]
+        self.assertEqual(set(confirm.changes), {g.id, self.r['member'].id, self.anim.id})
+        self.assertEqual(before, c.overwrites)
+        await confirm.accept.callback(i)
+        self.assertFalse(c.permissions_for(self.anim).view_channel)
+        self.assertFalse(c.permissions_for(self.a).view_channel)
+        self.assertTrue(c.permissions_for(self.customer).view_channel)
+        self.assertTrue(c.permissions_for(self.z).view_channel)
+        self.assertIs(c.overwrites_for(self.r['member']).attach_files, False)
+
+    async def test_changed_visibility_refuses_unapproved_repair(self):
+        c = await self.ticket()
+        i = self.interaction(self.owner, c)
+        await open_transfer(self.b, i, self.z)
+        confirm = i.followup.send.await_args.kwargs["view"]
+        await c.set_permissions(self.anim, overwrite=discord.PermissionOverwrite(view_channel=True))
+        with self.assertRaises(UserError):
+            await confirm.accept.callback(i)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["assigned_id"], self.a.id)
