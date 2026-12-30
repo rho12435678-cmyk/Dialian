@@ -1,4 +1,4 @@
-"""Automatic, weekly showcase contest for a single Dialian process."""
+"""Owner-started weekly showcase contest for a single Dialian process."""
 import asyncio
 import time
 from collections import Counter
@@ -16,8 +16,13 @@ THEMES = ("비 오는 퇴근길", "첫 비행", "옥상에서 본 노을", "마�
           "네온 골목", "눈 내리는 아침")
 
 
+def running(state):
+    # A legacy 2.2.1 auto-open is not proof of an owner command.
+    return state.get("active") and state.get("owner_started") is True
+
+
 def new_round(previous, start, step=1):
-    return dict(active=True, start=start, number=previous.get("number", 0) + step,
+    return dict(active=True, owner_started=True, start=start, number=previous.get("number", 0) + step,
                 serial=previous.get("serial", 0), entries={}, votes={}, sent=[])
 
 
@@ -127,11 +132,10 @@ class Contest:
                 await self.store.set(guild.id, KEY, dict(active=False, number=state.get("number", 0),
                                                          serial=state.get("serial", 0)))
                 return "중지했어요. 이번 회차의 출품·투표 등록을 종료하고 원본 작품은 유지합니다."
-            if state.get("active"):
+            if running(state):
                 return listing(state, guild, int(time.time()), 1)
             if action != "시작":
-                return ("중지됨 · 시작을 선택하면 새 회차가 열립니다." if state else
-                        "자동 개최 대기 중 · 채팅과 작품공유 권한 확인 후 접수 5일, 투표 2일을 반복합니다.")
+                return "준비 중 · 소유자가 시작을 선택하면 즉시 모집하고 매주 접수 5일, 투표 2일을 반복합니다."
             if not await self.store.get(guild.id, "setup_complete", False):
                 raise UserError("서버 설정을 먼저 완료해 주세요.")
             chat, forum = await self.channels(guild)
@@ -145,8 +149,8 @@ class Contest:
         require_guild(g, self.bot.settings)
         async with self.lock:
             state = await self.store.get(g.id, KEY, {})
-            if not state.get("active"):
-                raise UserError("진행 중인 콘테스트가 없어요.")
+            if not running(state):
+                raise UserError("주간 콘테스트는 준비 중이에요. 모집이 시작되면 채팅에서 안내할게요.")
             role = g.get_role(await self.store.get(g.id, "role:member", 0))
             forum = await channel_for(g, self.store, "pictures")
             if (user.bot or not role or role.is_default() or role.managed or
@@ -223,17 +227,8 @@ class Contest:
     async def tick(self, guild):
         async with self.lock:
             require_guild(guild, self.bot.settings)
-            state = await self.store.get(guild.id, KEY)
-            if state is None:
-                # Only a missing state starts automatically. A saved stop always wins.
-                if not await self.store.get(guild.id, "setup_complete", False):
-                    return
-                chat, forum = await self.channels(guild)
-                state = new_round({}, int(time.time()))
-                await self.store.set(guild.id, KEY, state)
-                await self.publish(guild, chat, forum, state, "open")
-                return
-            if not state.get("active"):
+            state = await self.store.get(guild.id, KEY, {})
+            if not running(state):
                 return
             now = int(time.time())
             stage = phase(state, now)

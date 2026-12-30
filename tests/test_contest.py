@@ -81,10 +81,11 @@ class Weekly(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(timer.stop)
         self.clock.time.return_value = 100
 
-    async def test_auto_start_and_empty_week(self):
+    async def test_owner_start_and_empty_week(self):
         await self.c.tick(self.g)
-        await self.c.manage(self.g, "조회")
-        self.chat.send.assert_awaited_once()
+        self.assertIn("준비 중", await self.c.manage(self.g, "조회"))
+        self.chat.send.assert_not_awaited()
+        self.c.channels.assert_not_awaited()
         await asyncio.gather(*(self.c.manage(self.g, "시작") for _ in range(2)))
         self.clock.time.return_value += 5*DAY
         await self.c.tick(self.g)
@@ -151,15 +152,39 @@ class Weekly(unittest.IsolatedAsyncioTestCase):
         await restarted.manage(self.g, "시작")
         self.chat.send.assert_awaited_once()
 
-    async def test_automatic_open_waits_for_setup_and_channels(self):
+    async def test_owner_start_waits_for_setup_and_channels(self):
         await self.store.set(5, "setup_complete", False)
-        await self.c.tick(self.g)
+        with self.assertRaises(UserError):
+            await self.c.manage(self.g, "시작")
         self.c.channels.assert_not_awaited()
         await self.store.set(5, "setup_complete", True)
         self.c.channels.side_effect = UserError("missing")
         with self.assertRaises(UserError):
-            await self.c.tick(self.g)
+            await self.c.manage(self.g, "시작")
         self.assertIsNone(await self.store.get(5, KEY))
         self.c.channels.side_effect = None
         await asyncio.gather(self.c.tick(self.g), self.c.tick(self.g))
+        self.chat.send.assert_not_awaited()
+
+    async def test_legacy_auto_round_stays_dormant_until_owner_starts(self):
+        legacy = new_round({}, 100)
+        del legacy["owner_started"]
+        legacy["entries"]["1"] = dict(author=1, field="gfx", thread=101)
+        legacy["serial"] = 1
+        await self.store.set(5, KEY, legacy)
+        self.clock.time.return_value += WEEK * 3
+        await self.c.tick(self.g)
+        self.assertIn("준비 중", await self.c.manage(self.g, "조회"))
+        with self.assertRaisesRegex(UserError, "준비 중"):
+            await self.c.member(NS(guild=self.g, user=NS(id=1)), "목록", None, 1)
+        self.c.channels.assert_not_awaited()
+        self.assertEqual(await self.store.get(5, KEY), legacy)
+        await self.c.manage(self.g, "시작")
         self.chat.send.assert_awaited_once()
+        for i in range(3):
+            self.clock.time.return_value += WEEK
+            restarted = Contest(self.bot)
+            restarted.channels = self.c.channels
+            await restarted.tick(self.g)
+            await restarted.tick(self.g)
+            self.assertEqual(self.chat.send.await_count, i+2)

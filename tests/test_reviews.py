@@ -162,16 +162,19 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
         channel = await self.delivered()
         prompt = next(m for m in channel.messages if isinstance(m.view, ReviewRequestView))
         self.assertTrue(prompt.view.is_persistent())
+        self.customer.display_avatar.url = 'https://cdn.discordapp.com/embed/avatars/3.png'
         result = await submit_review(self.bot, self.guild, channel, self.customer, 4, '정성스러운 작업이었습니다.')
         self.assertTrue(result['published_at'])
         card = reviews.messages[0].embeds[0]
         self.assertIn('4/5', card.title)
         self.assertEqual(card.colour.value, FIELD_COLOURS['gfx'])
-        self.assertEqual(card.description, '⭐⭐⭐⭐☆\n\n>>> 정성스러운 작업이었습니다.')
+        self.assertEqual(card.title, '⭐⭐⭐⭐☆  4/5점\n정성스러운 작업이었습니다.')
+        self.assertEqual(card.thumbnail.url, self.customer.display_avatar.url)
+        self.assertIsNone(card.description)
         self.assertIn('납품 완료', card.footer.text)
         self.assertNotIn('commission-review:', card.footer.text)
         self.assertIsNotNone(card.timestamp)
-        self.assertIn('GFX', card.title)
+        self.assertIn('GFX', card.author.name)
         self.assertIn(f'<@{self.dev.id}>', card.fields[1].value)
         await self.bot.tickets.close(self.guild, channel, self.dev)
         self.assertNotIn(channel, self.guild.channels)
@@ -183,14 +186,28 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
         row = dict(field="animation", rating=1, owner_id=21, developer_id=23,
                    submitted_at="2026-12-30T00:00:00+00:00", body="")
         card = public_review(self.guild, row)
-        self.assertIn("애니메이션", card.title)
-        self.assertEqual(card.description, "⭐☆☆☆☆")
+        self.assertIn("애니메이션", card.author.name)
+        self.assertEqual(card.title, "⭐☆☆☆☆  1/5점")
+        self.assertIsNone(card.description)
         self.assertEqual(card.colour.value, FIELD_COLOURS["animation"])
         self.assertEqual(len(card.fields), 2)
         row["body"] = "*" * 999 + "끝"
         card = public_review(self.guild, row)
-        self.assertTrue(card.description.endswith("끝"))
+        self.assertTrue(card.description.startswith("**") and card.description.endswith("끝**"))
         self.assertLessEqual(len(card.description), 4096)
+
+    async def test_review_avatar_recovery_and_multiline_body(self):
+        from ddh.reviews import customer_avatar
+        url = "https://cdn.discordapp.com/embed/avatars/4.png"
+        self.customer.display_avatar.url = url
+        with patch.object(self.guild, "get_member", return_value=None):
+            self.assertEqual(await customer_avatar(self.guild, self.customer.id, self.dev), url)
+            self.assertIsNone(await customer_avatar(self.guild, 9999999))
+        row = dict(field="gfx", rating=5, owner_id=21, developer_id=23,
+                   submitted_at="2026-12-30T00:00:00+00:00", body="빠른 작업\n좋은 결과")
+        card = public_review(self.guild, row)
+        self.assertEqual(card.description, "**빠른 작업\n좋은 결과**")
+        self.assertIsNone(card.thumbnail.url)
 
     async def test_review_recovery_across_footer_change(self):
         reviews = await configure_reviews(self.bot, self.guild)
@@ -298,7 +315,7 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*[submit_review(self.bot, self.guild, channel, self.customer, 3, '@everyone 잘 받았습니다.') for _ in range(3)])
         self.assertEqual(len(reviews.messages), 1)
         self.assertEqual(send.call_args.kwargs['allowed_mentions'].to_dict()['parse'], [])
-        self.assertNotIn('@everyone', reviews.messages[0].embeds[0].description)
+        self.assertNotIn('@everyone', str(reviews.messages[0].embeds[0].to_dict()))
         again = await submit_review(self.bot, self.guild, channel, self.customer, 5, '변경 불가')
         self.assertEqual(again['rating'], 3)
 

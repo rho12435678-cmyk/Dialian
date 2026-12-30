@@ -1065,29 +1065,24 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(ticket, discord.TextChannel)
         self.assertFalse(ticket.permissions_for(self.visitor).view_channel)
 
-    async def test_weekly_notice_requires_open_and_has_separate_receipt(self):
-        from ddh.contest import KEY, new_round
-        from ddh.updates import publish_weekly_update
-        from ddh.blueprint import STUDIO_KEY
+    async def test_no_weekly_update_even_after_owner_launch(self):
+        from ddh.contest import KEY
         bot, g = self.bot, self.guild
         await bot.store.set(g.id, STUDIO_KEY, True)
         await bot.store.set(g.id, RELEASE_SENT_KEY, 123)
         await bot.store.set(g.id, RELEASE_NOTICES_KEY, True)
-        state = new_round({}, 100)
-        await bot.store.set(g.id, KEY, state)
-        self.assertFalse(await publish_weekly_update(bot, g))
-        state["sent"] = ["DDH · 1회 · open · 1"]
-        await bot.store.set(g.id, KEY, state)
-        await bot.store.set(g.id, RELEASE_NOTICES_KEY, False)
-        self.assertFalse(await publish_weekly_update(bot, g))
-        await bot.store.set(g.id, RELEASE_NOTICES_KEY, True)
-        self.assertTrue(await publish_weekly_update(bot, g))
-        self.assertFalse(await publish_weekly_update(bot, g))
+        await bot.store.set(g.id, "release:2.2.1:started", "2026-12-30T00:00:00+00:00")
+        with (patch.object(bot, "get_guild", return_value=g),
+              patch("ddh.bot.publish_due", new_callable=AsyncMock),
+              patch.object(bot.operations, "catch_up", new_callable=AsyncMock)):
+            await bot.on_ready()
+            await bot.maintenance_once()
+            self.assertIsNone(await bot.store.get(g.id, KEY))
+            await bot.contest.manage(g, "시작")
+            await bot.maintenance_once()
+        self.assertEqual((await self.channel("updates")).messages, [])
+        self.assertTrue((await bot.store.get(g.id, KEY))["owner_started"])
         self.assertEqual(await bot.store.get(g.id, RELEASE_SENT_KEY), 123)
-        messages = (await self.channel("updates")).messages
-        self.assertEqual(len(messages), 1)
-        self.assertIn("/ddh contest", str(messages[0].embeds[0].to_dict()))
-        self.assertEqual(messages[0].content, self.roles["member"].mention)
 
     async def test_update_release_announces_once_per_edition_with_member_ping(self):
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)

@@ -14,7 +14,7 @@ async def open_review(bot, interaction):
     if existing and existing['rating'] is not None:
         await reply(interaction, '이미 이 의뢰의 후기를 제출했습니다. 게시가 지연된 후기는 자동 재시도합니다.')
         return
-    await interaction.followup.send('별점을 선택한 다음 공개할 후기를 작성해 주세요. 의뢰당 한 번 제출할 수 있습니다.',
+    await interaction.followup.send('별점을 선택한 다음 후기를 작성해 주세요. 프로필 사진과 별점·평가글이 공개되며 의뢰당 한 번 제출할 수 있어요.',
         view=ReviewRatingView(bot, interaction.user.id, interaction.channel_id, ticket['assigned_id']),
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 

@@ -135,7 +135,7 @@ async def deliver_prompt(bot, guild, channel, row, *, resend=False):
     card = embed('⭐ 납품 완료 · 별점 후기',
         f"<@{row['owner_id']}>님, 작업에 대한 1~5점 별점과 후기를 남겨 주세요.\n"
         '버튼 또는 `/ddh review`로 작성 · 의뢰당 1회 · 선택 사항\n'
-        '작성하면 의뢰자 역할을 받습니다. 별점·후기는 후기 채널에 공개됩니다. 계좌·개인정보는 적지 마세요.')
+        '작성하면 의뢰자 역할을 받습니다. 의뢰자 프로필 사진과 별점·후기는 후기 채널에 공개됩니다. 계좌·개인정보는 적지 마세요.')
     view = ReviewRequestView(bot)
     if resend:
         await channel.send(embed=card, view=view, allowed_mentions=discord.AllowedMentions.none())
@@ -184,36 +184,58 @@ async def request_review(bot, guild, channel, ticket):
         log.info('Review prompt queued for ticket %s', ticket['id'])
 
 
-def public_review(guild, row):
+def public_review(guild, row, *, avatar_url=None):
     """Render only the public rating, feedback and participants. Never read ticket files."""
     field, rating = row['field'], row['rating']
     icon = '🎨' if field == 'gfx' else '🎬'
     stars = '⭐' * rating + '☆' * (5 - rating)
-    # One multiline quote keeps the optional 1,000-character review intact,
-    # including after escaping, without using a 1,024-character field.
-    body = discord.utils.escape_mentions(discord.utils.escape_markdown((row['body'] or '').strip()))
+    body = discord.utils.escape_mentions(discord.utils.escape_markdown(
+        (row['body'] or '').strip(), ignore_links=False))
+    # Native titles render larger and bold. Keep a long or multiline review
+    # intact in the description rather than clipping it to the title limit.
+    title = f"{stars}  {rating}/5점"
+    description = None
+    if body:
+        if len(body) <= 80 and len(body.splitlines()) == 1:
+            title += f"\n{body}"
+        else:
+            description = f"**{body}**"
     card = discord.Embed(
-        title=f"{icon}  {FIELDS[field]} 커미션 후기  ·  {rating}/5점",
-        description=stars + (f"\n\n>>> {body}" if body else ""),
-        colour=FIELD_COLOURS[field],
+        title=title, description=description, colour=FIELD_COLOURS[field],
         timestamp=datetime.fromisoformat(row['submitted_at']),
     )
     logo = getattr(guild, 'icon', None)
-    card.set_author(name="DDH  ·  Dial Dev Hub", icon_url=logo.url if logo else None)
+    card.set_author(name=f"DDH  ·  {icon} {FIELDS[field]} 커미션 후기", icon_url=logo.url if logo else None)
+    if avatar_url:
+        card.set_thumbnail(url=avatar_url)
     card.add_field(name='의뢰자', value=f"<@{row['owner_id']}>", inline=True)
     card.add_field(name='담당 작가', value=f"<@{row['developer_id']}>", inline=True)
     return card
 
 
-async def deliver_review(bot, guild, row):
+async def customer_avatar(guild, owner_id, actor=None):
+    # Interaction members already have the correct server-specific avatar.
+    # Recovery runs without an interaction or a populated member cache.
+    member = actor if actor is not None and actor.id == owner_id else guild.get_member(owner_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(owner_id)
+        except (discord.HTTPException, OSError):
+            return None
+    return member.display_avatar.url
+
+
+async def deliver_review(bot, guild, row, *, actor=None):
     if row['field'] not in FIELDS:
         return row
     if row['published_at']:
         await deliver_receipt(bot, guild, row)
         return row
     channel = await review_channel(bot, guild, row['channel_id'])
+    avatar = await customer_avatar(guild, row["owner_id"], actor)
     message = await send_once(
-        bot, channel, f"commission-review:{row['ticket_id']}", public_review(guild, row), row['submitted_at'],
+        bot, channel, f"commission-review:{row['ticket_id']}",
+        public_review(guild, row, avatar_url=avatar), row['submitted_at'],
         footer=f"DDH  ·  납품 완료  #{row['ticket_id']:04d}",
     )
     await bot.store.mark_review(guild.id, row['ticket_id'], message_id=message.id)
@@ -273,7 +295,7 @@ async def submit_review(bot, guild, channel, actor, rating, body, *, developer_i
         if await bot.store.pending_clients(guild.id, owner_id=ticket['owner_id']):
             await grant_client(bot, guild, ticket['owner_id'])
         try:
-            return await deliver_review(bot, guild, row)
+            return await deliver_review(bot, guild, row, actor=actor)
         except discord.HTTPException:
             log.warning('Review saved; delivery pending for ticket %s', ticket['id'])
             return row
