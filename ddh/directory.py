@@ -4,7 +4,7 @@ from discord import app_commands
 
 from ddh.server import is_staff, require_guild
 
-PUBLIC = {"status", "assign", "reassign", "account", "account-remove", "account-send",
+PUBLIC = {"contest", "status", "assign", "reassign", "account", "account-remove", "account-send",
           "review", "review-request", "complete", "close"}
 
 
@@ -32,7 +32,7 @@ def directory_embed(ids, *, owner=False, staff=False, creator=False):
     card = discord.Embed(title="DDH  ·  명령어 안내", colour=0x7767E6,
         description="**GFX  /  ANIMATION**\n의뢰는 의뢰안내의 **작품 의뢰 시작** 버튼으로 접수하세요.\n"
                     "명령어를 누르면 입력창이 열립니다. 티켓 전용 명령은 해당 티켓 안에서 사용하세요.")
-    section("💬  멤버와 의뢰자", [("ddh status", "봇 연결 상태"), ("ddh review", "납품 후 별점과 후기 남기기")])
+    section("💬  멤버와 의뢰자", [("ddh contest", "주간 출품·작품 목록·투표"), ("ddh status", "봇 연결 상태"), ("ddh review", "납품 후 별점과 후기 남기기")])
     if creator or owner or staff:
         section("🎬  담당 작가", [("ddh account", "계좌 등록·수정"), ("ddh account-remove", "등록 계좌 삭제"),
                               ("ddh account-send", "담당 의뢰에만 계좌 안내")])
@@ -43,7 +43,7 @@ def directory_embed(ids, *, owner=False, staff=False, creator=False):
     if owner:
         section("🔑  소유자 · 서버 관리", [("분야개편", "개편 현황과 적용"), ("운영 studio", "7일 활동·채널·이전 역할 정리"), ("운영 check", "구성·권한 확인"),
                 ("운영 verify", "수동 인증"), ("운영 notices", "정기 안내 설정"), ("운영 updates", "개편 공지 전송 설정")])
-        section("⚙️  소유자 · 설정 및 복구", [("운영 setup", "초기 구성"), ("운영 panels", "안내 패널 갱신"),
+        section("⚙️  소유자 · 설정 및 복구", [("운영 weekly", "주간 콘테스트 시작·조회·중지"), ("운영 setup", "초기 구성"), ("운영 panels", "안내 패널 갱신"),
                 ("운영 commissions", "의뢰 공간 구성"), ("운영 reviews", "후기 채널 설정"), ("운영 visibility", "인증 전 공개 범위"),
                 ("운영 activity", "포럼·활동 권한"), ("운영 security", "보안 설정 적용"), ("운영 logs", "로그 채널 권한")])
         if "초대복구" in ids:

@@ -1,3 +1,3 @@
 """Dial Dev Hub community bot."""
 
-__version__ = "2.1.2"
+__version__ = "2.2.0"

@@ -1,3 +1,4 @@
+from typing import Literal
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -7,6 +8,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from ddh import __version__
+from ddh.contest import Contest
 from ddh.activity import repair_activity
 from ddh.backups import backup
 from ddh.blueprint import LAYOUT_VERSION, STUDIO_KEY, layout_summary, overwrites
@@ -231,6 +233,23 @@ class DDHCommands(app_commands.Group):
                 await publish_panels(self.bot, interaction.guild)
         await reply(interaction, "DDH 시작 가이드만 갱신했습니다." if guide_only else "DDH 안내 패널을 갱신했습니다.")
 
+    @app_commands.command(name="contest", description="주간 작품 콘테스트 · 작품공유 글에서 출품하거나 목록에서 번호 확인 후 투표")
+    @app_commands.describe(action="원하는 기능", number="투표·취소할 작품 번호", page="작품 목록 페이지")
+    @app_commands.guild_only()
+    async def contest(self, interaction: discord.Interaction,
+                      action: Literal["목록", "GFX 출품", "애니메이션 출품", "출품 취소", "투표", "투표 취소"] = "목록",
+                      number: app_commands.Range[int, 1] = None, page: app_commands.Range[int, 1] = 1):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await reply(interaction, await self.bot.contest.member(interaction, action, number, page))
+
+    @app_commands.command(name="weekly", description="소유자 전용 · 매주 콘테스트 시작·조회·중지")
+    @app_commands.describe(action="시작 시 즉시 모집 공지 · 중지 시 현재 회차 출품과 표를 지웁니다")
+    @app_commands.guild_only()
+    async def weekly(self, interaction: discord.Interaction, action: Literal["조회", "시작", "중지"] = "조회"):
+        self.owner(interaction)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await reply(interaction, await self.bot.contest.manage(interaction.guild, action))
+
     @app_commands.command(name="studio", description="소유자 전용 · 활동 통계, 채널 꾸미기, 종료 분야 역할 삭제 미리보기")
     @app_commands.guild_only()
     async def studio(self, interaction: discord.Interaction):
@@ -348,6 +367,7 @@ class Dialian(discord.Client):
         self.store = Store(settings.database)
         self.mutation_lock = asyncio.Lock()
         self.invite_event = InviteEvent(self)
+        self.contest = Contest(self)
         self.command_ids = {}
         self.operations = Operations(self)
         self.tickets = Tickets(self)
@@ -477,6 +497,7 @@ class Dialian(discord.Client):
             # as an interrupted ticket. Do NOT restore channels or policies.
             for name, action in (
                 ("invite event", self.invite_event.tick),
+                ("weekly contest", self.contest.tick),
                 ("general chat guide", lambda g: publish_due(self, g, chat=True)),
                 ("ticket recovery", self.tickets.recover),
                 ("requested commission reviews", lambda g: recover_reviews(self, g)),
