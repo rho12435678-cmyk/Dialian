@@ -119,7 +119,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         async def delete(role, **kwargs):
             g.roles.remove(role)
 
-        with patch.object(Role, "delete", delete):
+        with patch.object(Role, "delete", delete), patch.object(g, "edit", wraps=g.edit) as edit_guild:
             result = await apply_studio(b, g, g.owner_id, plan)
         self.assertNotIn("미적용", result)
         self.assertTrue(all(role in g.roles for role in self.r.values()))
@@ -130,7 +130,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(already.name, "🎨・작업")
         self.assertTrue(any(c.custom_id == BUTTON for c in panel.view.children))
         self.assertEqual(original, {c.id: (c.category_id, c.overwrites) for c in g.channels})
-        self.assertEqual(self.g.description, DESCRIPTION)
+        self.assertEqual(edit_guild.await_args.kwargs["description"], DESCRIPTION)
         self.assertEqual(self.guide.embeds[0].description, GUIDE_INTRO)
         self.assertEqual([f.name for f in self.guide.embeds[0].fields].count(START_HERE), 1)
         self.assertFalse((await self.preview()).renames)
