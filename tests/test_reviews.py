@@ -9,11 +9,11 @@ import discord
 
 from config import Settings
 from ddh.bot import DDHCommands, Dialian
-from ddh.blueprint import FIELDS, access
+from ddh.blueprint import FIELD_COLOURS, FIELDS, access
 from ddh.clients import client_role
 from ddh.commissions import assign, form_labels, progress, quote, remove_account, save_account, send_account
 from ddh.commission_views import AccountModal
-from ddh.reviews import configure_reviews, eligible_review, recover_reviews, submit_review
+from ddh.reviews import configure_reviews, eligible_review, public_review, recover_reviews, send_once, submit_review
 from ddh.review_views import ReviewModal, ReviewRequestView
 from ddh.server import UserError, provision, roles_for
 from ddh.store import Store
@@ -166,6 +166,11 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['published_at'])
         card = reviews.messages[0].embeds[0]
         self.assertIn('4/5', card.title)
+        self.assertEqual(card.colour.value, FIELD_COLOURS['gfx'])
+        self.assertEqual(card.description, '⭐⭐⭐⭐☆\n\n>>> 정성스러운 작업이었습니다.')
+        self.assertIn('납품 완료', card.footer.text)
+        self.assertNotIn('commission-review:', card.footer.text)
+        self.assertIsNotNone(card.timestamp)
         self.assertIn('GFX', card.title)
         self.assertIn(f'<@{self.dev.id}>', card.fields[1].value)
         await self.bot.tickets.close(self.guild, channel, self.dev)
@@ -173,6 +178,31 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private brief', str(card.to_dict()))
         self.assertEqual(len([m for m in channel.messages if isinstance(m.view, ReviewRequestView)]), 1)
         self.assertEqual((await self.bot.store.channel_ticket(self.guild.id, channel.id))['state'], 'closed')
+
+    async def test_animation_card_rating_only_and_long_feedback(self):
+        row = dict(field="animation", rating=1, owner_id=21, developer_id=23,
+                   submitted_at="2026-12-30T00:00:00+00:00", body="")
+        card = public_review(self.guild, row)
+        self.assertIn("애니메이션", card.title)
+        self.assertEqual(card.description, "⭐☆☆☆☆")
+        self.assertEqual(card.colour.value, FIELD_COLOURS["animation"])
+        self.assertEqual(len(card.fields), 2)
+        row["body"] = "*" * 999 + "끝"
+        card = public_review(self.guild, row)
+        self.assertTrue(card.description.endswith("끝"))
+        self.assertLessEqual(len(card.description), 4096)
+
+    async def test_review_recovery_across_footer_change(self):
+        reviews = await configure_reviews(self.bot, self.guild)
+        for number, legacy in [(13, True), (14, False)]:
+            key = f"commission-review:{number}"
+            footer = f"DDH  ·  납품 완료  #{number:04d}"
+            first = await send_once(self.bot, reviews, key, discord.Embed(title="기존"),
+                                    "2026-12-30T00:00:00+00:00", footer=None if legacy else footer)
+            second = await send_once(self.bot, reviews, key, discord.Embed(title="새 후기"),
+                                     "2026-12-30T00:00:00+00:00", footer=footer)
+            self.assertEqual(first.id, second.id)
+        self.assertEqual(len(reviews.messages), 2)
 
     async def test_receipt_recovers_without_duplicate_public_post_or_developer_ping(self):
         from ddh.review_views import ReviewReceiptView

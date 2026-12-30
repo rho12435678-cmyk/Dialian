@@ -279,3 +279,20 @@ class CampaignTests(unittest.IsolatedAsyncioTestCase):
         chat = g.get_channel(await b.store.get(g.id, 'channel:general'))
         self.assertEqual(len(chat.messages), 2)
         self.assertFalse(chat.messages[0].content)
+        first, second = (message.embeds[0] for message in chat.messages)
+        self.assertNotEqual(first.title, second.title)
+        guide = g.get_channel(await b.store.get(g.id, "channel:guide"))
+        for card in (first, second):
+            self.assertFalse(card.fields)
+            self.assertIn(guide.mention, card.description)
+            self.assertLess(len(card.description), 145)
+            self.assertNotIn("chat-guide:", card.footer.text)
+        # Recovery recognises both the pre-upgrade and the new footer.
+        for offset, card in [(0, first), (2, second)]:
+            when = day + timedelta(days=offset)
+            key = f"chat-guide:{when.date().isoformat()}"
+            await b.store.set(g.id, key, None)
+            if offset == 0:
+                card.set_footer(text=f"DDH:{key}:v1")
+            self.assertFalse(await publish_due(b, g, when, chat=True))
+        self.assertEqual(len(chat.messages), 2)

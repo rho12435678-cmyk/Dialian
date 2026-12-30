@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import discord
 
-from ddh.blueprint import FIELDS
+from ddh.blueprint import FIELD_COLOURS, FIELDS
 from ddh.clients import grant_client
 from ddh.commissions import ensure_private, manager
 from ddh.content import embed
@@ -106,14 +106,15 @@ async def eligible_review(bot, guild, channel, actor):
     return ticket
 
 
-async def send_once(bot, channel, key, card, after, *, view=None, content=None, allowed_mentions=None):
+async def send_once(bot, channel, key, card, after, *, view=None, content=None, allowed_mentions=None,
+                    footer=None):
     """Recover a send-before-DB-write failure without posting the review twice."""
     marker = f'DDH:{key}:v1'
-    card.set_footer(text=marker)
+    card.set_footer(text=footer or marker)
     # Search the full relevant interval, not the last 100 posts. This also
     # covers a crash after Discord accepted the send but before ID persistence.
     async for message in channel.history(limit=None, after=datetime.fromisoformat(after)):
-        if message.author.id == channel.guild.me.id and any(e.footer.text == marker for e in message.embeds):
+        if message.author.id == channel.guild.me.id and any(e.footer.text in (marker, card.footer.text) for e in message.embeds):
             return message
     return await channel.send(content=content, embed=card, view=view,
                               allowed_mentions=allowed_mentions or discord.AllowedMentions.none())
@@ -183,6 +184,27 @@ async def request_review(bot, guild, channel, ticket):
         log.info('Review prompt queued for ticket %s', ticket['id'])
 
 
+def public_review(guild, row):
+    """Render only the public rating, feedback and participants. Never read ticket files."""
+    field, rating = row['field'], row['rating']
+    icon = '🎨' if field == 'gfx' else '🎬'
+    stars = '⭐' * rating + '☆' * (5 - rating)
+    # One multiline quote keeps the optional 1,000-character review intact,
+    # including after escaping, without using a 1,024-character field.
+    body = discord.utils.escape_mentions(discord.utils.escape_markdown((row['body'] or '').strip()))
+    card = discord.Embed(
+        title=f"{icon}  {FIELDS[field]} 커미션 후기  ·  {rating}/5점",
+        description=stars + (f"\n\n>>> {body}" if body else ""),
+        colour=FIELD_COLOURS[field],
+        timestamp=datetime.fromisoformat(row['submitted_at']),
+    )
+    logo = getattr(guild, 'icon', None)
+    card.set_author(name="DDH  ·  Dial Dev Hub", icon_url=logo.url if logo else None)
+    card.add_field(name='의뢰자', value=f"<@{row['owner_id']}>", inline=True)
+    card.add_field(name='담당 작가', value=f"<@{row['developer_id']}>", inline=True)
+    return card
+
+
 async def deliver_review(bot, guild, row):
     if row['field'] not in FIELDS:
         return row
@@ -190,18 +212,10 @@ async def deliver_review(bot, guild, row):
         await deliver_receipt(bot, guild, row)
         return row
     channel = await review_channel(bot, guild, row['channel_id'])
-    stars = '★' * row['rating'] + '☆' * (5 - row['rating'])
-    card = embed(f"{FIELDS[row['field']]} 제작 후기 · {row['rating']}/5점",
-                 f"**{stars}**  ·  납품 완료 의뢰 #{row['ticket_id']:04d}")
-    card.add_field(name='신청자', value=f"<@{row['owner_id']}>")
-    card.add_field(name='담당 개발자', value=f"<@{row['developer_id']}>")
-    # A Discord field is capped at 1024 characters. Leave user markdown
-    # escaped, keeping the full review in the longer description instead.
-    body = discord.utils.escape_mentions(discord.utils.escape_markdown(row['body'] or ''))
-    if body:
-        card.description += f"\n\n**신청자의 한마디**\n{body}"
-    card.timestamp = datetime.fromisoformat(row['submitted_at'])
-    message = await send_once(bot, channel, f"commission-review:{row['ticket_id']}", card, row['submitted_at'])
+    message = await send_once(
+        bot, channel, f"commission-review:{row['ticket_id']}", public_review(guild, row), row['submitted_at'],
+        footer=f"DDH  ·  납품 완료  #{row['ticket_id']:04d}",
+    )
     await bot.store.mark_review(guild.id, row['ticket_id'], message_id=message.id)
     row = await bot.store.commission_review(guild.id, row['ticket_id'])
     await deliver_receipt(bot, guild, row)

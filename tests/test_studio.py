@@ -10,10 +10,10 @@ import discord
 
 from config import Settings
 from ddh.blueprint import DESCRIPTION, ICONS_KEY, LEGACY_DESCRIPTION, ORIGINAL_FIELD_ROLES, RETIRED_FIELDS
-from ddh.bot import Dialian
+from ddh.bot import DDHCommands, Dialian
 from ddh.commission_views import CommissionActions, CommissionDeveloperSelect, open_transfer
 from ddh.commissions import assign, form_labels, progress, quote, save_account, transfer_snapshot
-from ddh.content import publish_guide, START_HERE
+from ddh.content import GUIDE_INTRO, START_HERE, publish_guide
 from ddh.participation import report
 from ddh.server import UserError, provision, roles_for
 from ddh.studio import BUTTON, StudioConfirm, apply_studio, inspect_studio, show_studio, welcome, WelcomeConfirm
@@ -68,6 +68,25 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             "_developer": self.a.id if field == "gfx" else self.anim.id, "_field": field,
             **{label: "brief" for label in form_labels(field)}})
 
+    async def test_owner_can_update_just_the_guide_without_touching_another_bot_message(self):
+        g, b = self.g, self.b
+        channel = self.guide.channel
+        unrelated = await channel.send(embed=discord.Embed(title="보존"))
+        await b.store.set(g.id, "message:guide", unrelated.id)
+        self.guide.embeds[0].description = "기존 가이드"
+        commands = DDHCommands(b)
+        with self.assertRaises(UserError):
+            await commands.panels.callback(commands, self.interaction(self.staff, self.chat), guide_only=True)
+        self.assertEqual(self.guide.embeds[0].description, "기존 가이드")
+        with patch("ddh.bot.publish_panels", new_callable=AsyncMock) as bulk:
+            await commands.panels.callback(commands, self.interaction(self.owner, self.chat), guide_only=True)
+            bulk.assert_not_awaited()
+        self.assertEqual(channel.messages, [self.guide, unrelated])
+        self.assertEqual(unrelated.embeds[0].title, "보존")
+        self.assertEqual(self.guide.embeds[0].description, GUIDE_INTRO)
+        self.assertEqual(await b.store.get(g.id, "message:guide"), self.guide.id)
+        self.assertFalse(self.guide.content)
+
     async def test_preview_does_not_write_or_ping_and_requires_live_owner(self):
         with self.assertRaises(UserError):
             await inspect_studio(self.b, self.g, self.staff.id)
@@ -111,8 +130,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(already.name, "🎨・작업")
         self.assertTrue(any(c.custom_id == BUTTON for c in panel.view.children))
         self.assertEqual(original, {c.id: (c.category_id, c.overwrites) for c in g.channels})
-        self.assertEqual(self.guide.embeds[0].description, DESCRIPTION)
-        self.assertEqual(self.guide.embeds[0].fields[0].name, START_HERE)
+        self.assertEqual(self.g.description, DESCRIPTION)
+        self.assertEqual(self.guide.embeds[0].description, GUIDE_INTRO)
+        self.assertEqual([f.name for f in self.guide.embeds[0].fields].count(START_HERE), 1)
         self.assertFalse((await self.preview()).renames)
         self.assertFalse((await self.preview()).remove)
         self.assertFalse(g.get_channel(self.state["channel:announcements"]).messages)

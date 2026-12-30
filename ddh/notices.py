@@ -4,12 +4,35 @@ from zoneinfo import ZoneInfo
 
 import discord
 
-from ddh.content import guide
+from ddh.blueprint import FIELD_COLOURS
+from ddh.content import guide, guide_link
 from ddh.server import channel_for, require_guild
 
 KST = ZoneInfo("Asia/Seoul")
 CHAT_GUIDE_KEY = "owner:chat_guide_enabled"
 OWNER_NOTICES_KEY = "owner:notices_enabled"
+CHAT_START = date(2026, 11, 22)
+CHAT_INTERVAL = 2
+
+
+async def chat_tip(guild, store, day):
+    """One activity per scheduled day, selected without another counter."""
+    prompts = (
+        ("🎨 GFX · 조명 피드백", "“얼굴에 그림자가 너무 진한가요?”",
+         "렌더 한 장 올리기", "pictures", FIELD_COLOURS["gfx"]),
+        ("🎬 애니메이션 · 동작 피드백", "“착지할 때 발이 미끄러져 보이나요?”",
+         "3초 영상 올리기", "pictures", FIELD_COLOURS["animation"]),
+        ("💡 어디서 막혔나요?", "사용한 도구와 시도해 본 방법을 알려 주세요.",
+         "질문 남기기", "questions", 0x5865F2),
+        ("📩 GFX · 애니메이션 의뢰", "원하는 장면과 마감일을 준비해 주세요.",
+         "비공개 상담 시작", "commission_panel", 0xF39C12),
+    )
+    index = (day - CHAT_START).days // CHAT_INTERVAL
+    title, prompt, action, key, colour = prompts[index % len(prompts)]
+    target = await guide_link(guild, store, key)
+    more = await guide_link(guild, store, "guide")
+    return discord.Embed(title=title, colour=colour,
+                         description=f"{prompt}\n{action} → {target}\n\nDDH 이용 안내 → {more}")
 
 
 def due_date(now, setup_date, hour, interval):
@@ -28,7 +51,7 @@ async def publish_due(bot, guild, now=None, *, chat=False):
     if chat:
         if not await bot.store.get(guild.id, CHAT_GUIDE_KEY, True):
             return False
-        day = due_date(now, date(2026, 11, 22), 18, 2)
+        day = due_date(now, CHAT_START, 18, CHAT_INTERVAL)
     else:
         if not await bot.store.get(guild.id, OWNER_NOTICES_KEY, False):
             return False
@@ -44,13 +67,14 @@ async def publish_due(bot, guild, now=None, *, chat=False):
         if await bot.store.get(guild.id, key):
             return False
         channel = await channel_for(guild, bot.store, "general" if chat else "announcements")
-        marker = f"DDH:{key}:v1"
+        legacy_marker = f"DDH:{key}:v1"
+        marker = f"DDH 작업실  ·  {day:%Y.%m.%d}" if chat else legacy_marker
         # A send may have succeeded just before the process/DB failed.
         async for message in channel.history(limit=None, after=datetime.combine(day, time.min, KST)):
-            if message.author.id == guild.me.id and any(e.footer.text == marker for e in message.embeds):
+            if message.author.id == guild.me.id and any(e.footer.text in (marker, legacy_marker) for e in message.embeds):
                 await bot.store.set(guild.id, key, message.id)
                 return False
-        card = await guide(guild, bot.store)
+        card = await chat_tip(guild, bot.store, day) if chat else await guide(guild, bot.store)
         card.set_footer(text=marker)
         message = await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
         await bot.store.set(guild.id, key, message.id)

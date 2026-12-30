@@ -1,7 +1,7 @@
 """Community copy and durable, restart-safe panels."""
 import discord
 
-from ddh.blueprint import DESCRIPTION, LEGACY_DESCRIPTION, ICONS_KEY
+from ddh.blueprint import CHANNELS, DESCRIPTION
 from ddh.verification import account_wait
 from ddh.server import UserError, channel_for
 
@@ -16,17 +16,25 @@ async def upsert_panel(channel, store, key, card, *, view=None, content=None, al
     marker = f"DDH:{key}:v1"
     card.set_footer(text=marker)
     saved = await store.get(channel.guild.id, f"message:{key}")
+
+    def matches(candidate, *, by_id=False):
+        if candidate.author.id != channel.guild.me.id:
+            return False
+        if key == "guide":
+            return len(candidate.embeds) == 1 and candidate.embeds[0].footer.text == marker
+        return by_id or any(e.footer.text == marker for e in candidate.embeds)
+
     message = None
     if saved:
         try:
             candidate = await channel.fetch_message(saved)
-            if candidate.author.id == channel.guild.me.id:
+            if matches(candidate, by_id=True):
                 message = candidate
         except discord.NotFound:
             pass
     if message is None:
         async for candidate in channel.history(limit=100):
-            if candidate.author.id == channel.guild.me.id and any(e.footer.text == marker for e in candidate.embeds):
+            if matches(candidate):
                 message = candidate
                 break
     extra = {"content": content} if content is not None else {}
@@ -75,49 +83,52 @@ async def retire_update_alerts_panel(bot, guild):
 
 
 PANELS_VERSION = "2026-11-commission-tickets-v3"
-GUIDE_VERSION = "2026-11-brief-guide-v4"
+GUIDE_VERSION = "2026-12-studio-guide-v5"
+START_HERE = "🎬 첫 작업을 올려 보세요"
+GUIDE_INTRO = "Roblox **GFX · 애니메이션**을 함께 배워요."
+
+
+async def guide_link(guild, store, key):
+    """Prefer the connected channel even when its owner has renamed it."""
+    try:
+        return (await channel_for(guild, store, key)).mention
+    except UserError:
+        label = "인증" if key == "verification" else next(c.name.split("-")[0] for c in CHANNELS if c.key == key)
+        return f"**{label}**"
 
 
 async def guide(guild, store):
-    """Render the public first-visit guide with live links to DDH channels."""
+    """One mobile-friendly route for each reason to visit DDH."""
     async def link(key):
-        try:
-            return (await channel_for(guild, store, key)).mention
-        except UserError:
-            return "해당 DDH 채널"
+        return await guide_link(guild, store, key)
 
     card = discord.Embed(
-        title="🌐 DDH · 시작 가이드",
-        description=DESCRIPTION if await store.get(guild.id, ICONS_KEY) else LEGACY_DESCRIPTION,
+        title="🧭 DDH 시작 가이드",
+        description=GUIDE_INTRO,
         colour=0x5865F2,
     )
-    card.add_field(name="① 인증하고 참여하기", value=(
+    card.add_field(name="👋 처음 오셨나요?", inline=False, value=(
         f"{await link('verification')}에서 인증 → {await link('rules')} 확인\n"
-        f"대화 {await link('general')} · 배움과 질문 {await link('questions')} · 작품 공유 {await link('pictures')}"), inline=False)
-    card.add_field(name="② 작가 찾기 · 작품 알리기", value=(
-        f"**구인·구직** {await link('hiring')} — 인증된 멤버·개발자 모두 참여\n"
-        f"**포트폴리오** {await link('portfolio')} — 승인된 개발자가 게시, 멤버는 열람·댓글\n"
-        f"**개발자 신청** {await link('support_panel')} — GFX 디자이너 · 애니메이터"), inline=False)
-    card.add_field(name="③ 작품 제작 의뢰", value=(
-        f"{await link('commission_panel')} → 분야·개발자 선택 → 비공개 티켓 상담\n"
-        "금액·납기·수정 조건을 합의하고 진행하세요. 완료 후 별점 후기를 남길 수 있습니다."), inline=False)
-    card.add_field(name="문의 · 안전 수칙", value=(
-        f"파트너·피드백·거래/도용 신고: {await link('support_panel')}\n"
-        "작품 도용·도배·괴롭힘 금지. 비밀번호·인증코드·계좌 등 개인정보를 공개하지 마세요."), inline=False)
-    if await store.get(guild.id, ICONS_KEY):
-        add_starter(card)
+        f"{await link('general')}에서 편하게 인사해요."))
+    card.add_field(name=START_HERE, inline=False, value=(
+        f"사진 한 장이나 3초 영상 → {await link('pictures')}\n"
+        f"막힌 부분은 {await link('questions')}에 물어보세요."))
+    card.add_field(name="🤝 협업과 커미션", inline=False, value=(
+        f"구인·구직 → {await link('hiring')}\n"
+        f"포트폴리오 보기 → {await link('portfolio')}\n"
+        f"제작 의뢰 → {await link('commission_panel')}\n"
+        "비공개 티켓에서 가격·마감일·수정 범위를 정해요."))
+    card.add_field(name="🎫 개발자 지원 · 문의 · 신고", inline=False, value=(
+        f"{await link('support_panel')}에서 접수하세요.\n"
+        "계좌와 인증 코드는 공개하지 마세요."))
     return card
 
 
-START_HERE = "🎬 첫 작업을 올려 보세요"
-
-
 def add_starter(card):
+    """Keep the one-off studio upgrade for older guide messages concise."""
     if not any(f.name == START_HERE for f in card.fields):
-        card.insert_field_at(0, name=START_HERE, inline=False, value=(
-            "완성작이 없어도 괜찮아요. 작업 화면 한 장이나 3초 영상을 올리고 한 가지만 물어보세요.\n"
-            "예) 얼굴에 그림자가 너무 진한가요? / 착지할 때 발이 미끄러져 보이나요?\n"
-            "답할 때는 잘 보이는 점 하나와 다음에 바꿔 볼 점 하나를 짚어 주세요."))
+        card.insert_field_at(0, name=START_HERE, inline=False,
+                             value="작업 화면 한 장이나 3초 영상에 궁금한 점을 하나 적어 보세요.")
     return card
 
 

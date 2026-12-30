@@ -10,7 +10,7 @@ from ddh import __version__
 from ddh.activity import repair_activity
 from ddh.backups import backup
 from ddh.blueprint import LAYOUT_VERSION, STUDIO_KEY, layout_summary, overwrites
-from ddh.content import publish_panels
+from ddh.content import publish_guide, publish_panels
 from ddh.invite_event import InviteEvent, InviteEventView, KEY as INVITE_KEY
 from ddh.notices import CHAT_GUIDE_KEY, OWNER_NOTICES_KEY, publish_due
 from ddh.operations import Operations, private_channel
@@ -217,15 +217,19 @@ class DDHCommands(app_commands.Group):
         await reply(interaction, "보안 설정 적용: " + " / ".join(safeguards))
 
     @app_commands.command(name="panels", description="규칙·안내·문의 패널 복구 또는 갱신")
+    @app_commands.describe(guide_only="True면 시작 가이드만 갱신합니다. 생략하면 전체 패널을 갱신합니다.")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
-    async def panels(self, interaction: discord.Interaction):
+    async def panels(self, interaction: discord.Interaction, guide_only: bool = False):
         self.owner(interaction)
         await self.bot.tickets.ready(interaction.guild)
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.bot.mutation_lock:
-            await publish_panels(self.bot, interaction.guild)
-        await reply(interaction, "DDH 안내 패널을 갱신했습니다.")
+            if guide_only:
+                await publish_guide(self.bot, interaction.guild)
+            else:
+                await publish_panels(self.bot, interaction.guild)
+        await reply(interaction, "DDH 시작 가이드만 갱신했습니다." if guide_only else "DDH 안내 패널을 갱신했습니다.")
 
     @app_commands.command(name="studio", description="소유자 전용 · 활동 통계, 채널 꾸미기, 종료 분야 역할 삭제 미리보기")
     @app_commands.guild_only()
