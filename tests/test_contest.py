@@ -81,10 +81,10 @@ class Weekly(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(timer.stop)
         self.clock.time.return_value = 100
 
-    async def test_opt_in_and_empty_week(self):
+    async def test_auto_start_and_empty_week(self):
         await self.c.tick(self.g)
         await self.c.manage(self.g, "조회")
-        self.chat.send.assert_not_awaited()
+        self.chat.send.assert_awaited_once()
         await asyncio.gather(*(self.c.manage(self.g, "시작") for _ in range(2)))
         self.clock.time.return_value += 5*DAY
         await self.c.tick(self.g)
@@ -140,4 +140,26 @@ class Weekly(unittest.IsolatedAsyncioTestCase):
         restarted.channels = self.c.channels
         await restarted.tick(self.g)
         await restarted.tick(self.g)
+        self.chat.send.assert_awaited_once()
+
+    async def test_stop_before_first_tick_survives_restart(self):
+        await self.c.manage(self.g, "중지")
+        restarted = Contest(self.bot)
+        restarted.channels = self.c.channels
+        await restarted.tick(self.g)
+        self.chat.send.assert_not_awaited()
+        await restarted.manage(self.g, "시작")
+        self.chat.send.assert_awaited_once()
+
+    async def test_automatic_open_waits_for_setup_and_channels(self):
+        await self.store.set(5, "setup_complete", False)
+        await self.c.tick(self.g)
+        self.c.channels.assert_not_awaited()
+        await self.store.set(5, "setup_complete", True)
+        self.c.channels.side_effect = UserError("missing")
+        with self.assertRaises(UserError):
+            await self.c.tick(self.g)
+        self.assertIsNone(await self.store.get(5, KEY))
+        self.c.channels.side_effect = None
+        await asyncio.gather(self.c.tick(self.g), self.c.tick(self.g))
         self.chat.send.assert_awaited_once()

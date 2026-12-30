@@ -116,8 +116,10 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         g.edit.assert_awaited_once()
         self.assertEqual(q.name, "소유자가 수정한 이름")
         updates = g.get_channel(await b.store.get(g.id, "channel:updates"))
-        self.assertEqual(len(updates.messages), 1)
-        self.assertEqual(updates.messages[0].content, self.roles["member"].mention)
+        self.assertEqual(len(updates.messages), 2)
+        self.assertEqual({m.embeds[0].footer.text for m in updates.messages},
+                         {"Dial Dev Hub · Dialian v2.0.0", "Dial Dev Hub · Dialian v2.2.1"})
+        self.assertTrue(all(m.content == self.roles["member"].mention for m in updates.messages))
         for key in ("guide", "commission_panel"):
             self.assertEqual(g.get_channel(await b.store.get(g.id, "channel:" + key)).messages, [])
 

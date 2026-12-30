@@ -12,6 +12,7 @@ from pathlib import Path
 
 import discord
 
+from ddh.contest import KEY as CONTEST_KEY, heading
 from ddh.blueprint import STUDIO_KEY
 from ddh.server import UserError, channel_for, require_guild, roles_for
 
@@ -22,7 +23,7 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 RELEASE_ID = "2.0.0"
 RELEASE_NOTICES_KEY = f"release:{RELEASE_ID}:enabled"
 RELEASE_SENT_KEY = f"release:{RELEASE_ID}:sent"
-# Every new edition needs a separate owner opt-in.
+# Only the two requested editions share the owner-controlled announcement switch.
 RELEASE_ANNOUNCEMENTS_ALLOWED = True
 
 
@@ -141,8 +142,40 @@ async def redact_legacy_release_links(bot, guild):
     return count
 
 
-async def publish_release(bot, guild):
+WEEKLY_EDITION = "2.2.1"
+
+
+def weekly_embed(state, links, marker):
+    forum = links.get("pictures", "작품공유 포럼")
+    chat = links.get("general", "채팅")
+    card = discord.Embed(title="🏆 DDH 주간 작품 콘테스트가 열렸어요!",
+        description=f"**{heading(state)}**\n이번 주 주제를 Roblox GFX 한 장이나 짧은 애니메이션으로 표현해 보세요. 연습작도 환영해요!",
+        colour=0x7767E6, timestamp=datetime.now(timezone.utc))
+    card.add_field(name="🎨 출품 · 5일", inline=False,
+        value=f"{forum}에 이번 회차가 시작된 뒤 만든 새 글을 열고 `/ddh contest`에서 **GFX 출품** 또는 **애니메이션 출품**을 선택하세요.\n인증 멤버 누구나 분야별 1작품까지 참여할 수 있어요.")
+    card.add_field(name="🗳️ 투표 · 2일", inline=False,
+        value="`/ddh contest` → **목록**에서 작품을 감상하고 **투표**를 선택한 뒤 `number`에 작품 번호를 입력하세요.\n본인 작품을 제외하고 분야별 1표씩, 마감 전까지 변경할 수 있어요.")
+    card.add_field(name="🏅 결과와 다음 주제", inline=False,
+        value=f"{chat}에서 마감 시간과 결과를 확인하세요. 분야별 최다 득표작이 수상하고 동점이면 함께 수상해요. 매주 새 주제로 다시 만나요!")
+    card.add_field(name="💬 안내와 커미션 후기", inline=False,
+        value="가이드는 목적별로 짧게 정리했어요. 격일 안내는 한 번에 한 주제씩, 새 커미션 후기는 분야별 색상과 별점, 의뢰자의 평가를 먼저 보여 드려요.")
+    card.set_footer(text=marker)
+    return card
+
+
+async def publish_weekly_update(bot, guild):
+    # Serialize against a stop or rollover. A failed opening must not trigger a ping.
+    async with bot.contest.lock:
+        state = await bot.store.get(guild.id, CONTEST_KEY, {})
+        if not state.get("active") or not any(" · open · " in tag for tag in state["sent"]):
+            return False
+        return await publish_release(bot, guild, weekly=state)
+
+
+async def publish_release(bot, guild, *, weekly=None):
     """Post this owner-authorized edition once, notifying only the verified member role."""
+    edition = WEEKLY_EDITION if weekly else RELEASE_ID
+    sent_key = f"release:{edition}:sent"
     require_guild(guild, bot.settings)
     if not release_announcements_allowed() or not await bot.store.get(guild.id, 'setup_complete', False):
         return False
@@ -151,7 +184,7 @@ async def publish_release(bot, guild):
     async with bot.update_lock:
         if not await bot.store.get(guild.id, RELEASE_NOTICES_KEY, False):
             return False
-        if await bot.store.get(guild.id, RELEASE_SENT_KEY, False):
+        if await bot.store.get(guild.id, sent_key, False):
             return False
         channel = await channel_for(guild, bot.store, 'updates')
         if not isinstance(channel, discord.TextChannel):
@@ -160,15 +193,15 @@ async def publish_release(bot, guild):
         if not (permissions.view_channel and permissions.read_message_history
                 and permissions.send_messages and permissions.embed_links):
             raise UserError("업데이트 채널에서 Dialian의 보기·기록 읽기·메시지 전송·임베드·멘션 권한을 확인해 주세요.")
-        pending_key = f'release:{RELEASE_ID}:started'
+        pending_key = f'release:{edition}:started'
         started = await bot.store.get(guild.id, pending_key)
         if not started:
             started = datetime.now(timezone.utc).isoformat()
             await bot.store.set(guild.id, pending_key, started)
-        marker = f'Dial Dev Hub · Dialian v{RELEASE_ID}'
+        marker = f'Dial Dev Hub · Dialian v{edition}'
         async for message in channel.history(limit=None, after=datetime.fromisoformat(started)):
             if message.author.id == guild.me.id and any(card.footer.text == marker for card in message.embeds):
-                await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
+                await bot.store.set(guild.id, sent_key, message.id)
                 return False
         member = (await roles_for(guild, bot.store, keys=('member',)))['member']
         if member.is_default() or member.managed:
@@ -184,8 +217,8 @@ async def publish_release(bot, guild):
             if target and target.permissions_for(member).view_channel:
                 links[key] = target.mention
         message = await channel.send(content=member.mention,
-            embed=release_embed(marker=marker, links=links),
+            embed=weekly_embed(weekly, links, marker) if weekly else release_embed(marker=marker, links=links),
             allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[member], replied_user=False))
-        await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
-        log.info('DDH release %s sent to updates channel', RELEASE_ID)
+        await bot.store.set(guild.id, sent_key, message.id)
+        log.info('DDH release %s sent to updates channel', edition)
         return True

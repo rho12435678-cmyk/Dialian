@@ -20,7 +20,7 @@ from ddh.security import configure_security
 from ddh.server import UserError, channel_for, is_admin, preflight, provision, require_guild, roles_for
 from ddh.store import Store, utcnow
 from ddh.tickets import Tickets
-from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release, release_announcements_allowed
+from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release, publish_weekly_update, release_announcements_allowed
 from ddh.verification import verify_member
 from ddh.views import RulesView, SupportView, TicketActions, close_now, reply, report_error
 from ddh.visibility import apply_visibility
@@ -294,7 +294,7 @@ class DDHCommands(app_commands.Group):
         await reply(interaction, f"자동 공지 {'켜짐' if enabled else '꺼짐'} · "
                     f"한국 시간 {self.bot.settings.notice_hour}시 / {self.bot.settings.notice_interval_days}일 간격")
 
-    @app_commands.command(name="updates", description="2.0 개편 공지 자동 게시 켜기·끄기 (멤버 역할 1회 멘션)")
+    @app_commands.command(name="updates", description="업데이트 공지 자동 게시 켜기·끄기 (멤버 역할 1회 멘션)")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def updates(self, interaction: discord.Interaction, enabled: bool):
@@ -307,8 +307,8 @@ class DDHCommands(app_commands.Group):
         async with self.bot.update_lock:
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
         await reply(interaction, (
-            "2.0 개편 자동 공지를 켰습니다. 아직 게시하지 않았다면 한 번 공지합니다. 멤버 역할을 멘션합니다."
-            if enabled else "2.0 개편 자동 공지를 껐습니다. 재시작 후에도 유지됩니다."
+            "업데이트 자동 공지를 켰습니다. 아직 게시하지 않았다면 한 번 공지합니다. 멤버 역할을 멘션합니다."
+            if enabled else "업데이트 자동 공지를 껐습니다. 재시작 후에도 유지됩니다."
         ))
 
     @app_commands.command(name="status", description="Dialian 연결·구성 상태 확인")
@@ -498,6 +498,7 @@ class Dialian(discord.Client):
             for name, action in (
                 ("invite event", self.invite_event.tick),
                 ("weekly contest", self.contest.tick),
+                ("weekly launch notice", lambda g: publish_weekly_update(self, g)),
                 ("general chat guide", lambda g: publish_due(self, g, chat=True)),
                 ("ticket recovery", self.tickets.recover),
                 ("requested commission reviews", lambda g: recover_reviews(self, g)),
