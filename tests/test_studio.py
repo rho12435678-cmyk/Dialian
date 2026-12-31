@@ -4,7 +4,7 @@ import unittest
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import discord
 
@@ -307,3 +307,106 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UserError):
             await confirm.accept.callback(i)
         self.assertEqual((await self.b.tickets.current(self.g, c.id))["assigned_id"], self.a.id)
+
+    async def test_requester_button_replaces_customer_preserves_artist_and_stage(self):
+        from ddh.requester import BUTTON as REQUESTER_BUTTON, upgrade_requester_buttons
+        from ddh.reviews import configure_reviews, eligible_review
+        c = await self.ticket()
+        g, b = self.g, self.b
+        await configure_reviews(b, g)
+        await save_account(b, g, self.a, "은행", "123456", "이름")
+        await quote(b, g, c, self.a, "25000", "이전 견적 조건")
+        await progress(b, g, c, self.a, "working")
+        old = c.messages[1]
+        old.view.remove_item(old.view.requester)
+        before = old.embeds[0].to_dict()
+        await upgrade_requester_buttons(b, g)
+        await upgrade_requester_buttons(b, g)
+        self.assertEqual(old.embeds[0].to_dict(), before)
+        self.assertEqual(sum(x.custom_id == REQUESTER_BUTTON for x in old.view.children), 1)
+        it = self.interaction(self.staff, c)
+        await old.view.requester.callback(it)
+        picker = it.followup.send.await_args.kwargs["view"]
+        select = picker.pick
+        with patch.object(type(select), "values", new_callable=PropertyMock,
+                          return_value=[self.z]):
+            await select.callback(it)
+        confirm = it.edit_original_response.await_args.kwargs["view"]
+        self.assertIn("첨부 파일", confirm.prompt)
+        self.assertTrue(c.permissions_for(self.customer).view_channel)
+        self.assertFalse(c.permissions_for(self.z).view_channel)
+        await confirm.confirm.callback(it)
+        t = await b.tickets.current(g, c.id)
+        self.assertEqual((t["owner_id"], t["assigned_id"], t["stage"]), (self.z.id, self.a.id, "working"))
+        self.assertFalse(c.permissions_for(self.customer).view_channel)
+        self.assertTrue(c.permissions_for(self.z).view_channel)
+        self.assertTrue(c.permissions_for(self.a).view_channel)
+        self.assertIn(f"owner:{self.z.id}", c.topic)
+        self.assertIn(f"<@{self.z.id}>", c.messages[0].embeds[0].description)
+        self.assertNotIn("123456", str([m.embeds[0].to_dict() for m in c.messages]))
+        self.assertIsNone(await b.store.active(g.id, self.customer.id, "commission"))
+        await progress(b, g, c, self.a, "delivered")
+        await eligible_review(b, g, c, self.z)
+        with self.assertRaises(UserError):
+            await eligible_review(b, g, c, self.customer)
+        with self.assertRaises(UserError):
+            await old.view.requester.callback(it)
+
+    async def test_requester_slash_checks_membership_stage_and_staff(self):
+        from ddh.requester import requester_command
+        c = await self.ticket("animation")
+        it = self.interaction(self.owner, c)
+        it.client = self.b
+        for target in (self.customer, self.anim, self.staff):
+            with self.assertRaises(UserError):
+                await requester_command.callback(it, target)
+        for actor in (self.customer, self.anim):
+            it.user = actor
+            with self.assertRaises(UserError):
+                await requester_command.callback(it, self.z)
+        it.user = self.staff
+        await requester_command.callback(it, self.z)
+        confirm = it.followup.send.await_args.kwargs["view"]
+        with self.assertRaises(UserError):
+            await confirm.confirm.callback(self.interaction(self.owner, c))
+        await progress(self.b, self.g, c, self.anim, "revision")
+        with self.assertRaises(UserError):
+            await confirm.confirm.callback(it)
+        await requester_command.callback(it, self.z)
+        confirm = it.followup.send.await_args.kwargs["view"]
+        await self.staff.remove_roles(self.r["staff"])
+        with self.assertRaises(UserError):
+            await confirm.confirm.callback(it)
+        it.user = self.owner
+        await requester_command.callback(it, self.z)
+        confirm = it.followup.send.await_args.kwargs["view"]
+        await confirm.confirm.callback(it)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.z.id)
+
+    async def test_requester_rejects_other_active_ticket_and_exposure(self):
+        from ddh.requester import open_requester
+        c = await self.ticket()
+        i = self.interaction(self.owner, c)
+        await self.b.store.reserve(self.g.id, self.z.id, "commission", {"_field": "gfx"})
+        with self.assertRaisesRegex(UserError, "이미"):
+            await open_requester(self.b, i, self.z)
+        await c.set_permissions(self.g.default_role, overwrite=discord.PermissionOverwrite(view_channel=True))
+        with self.assertRaisesRegex(UserError, "외부"):
+            await open_requester(self.b, i, self.anim)
+
+    async def test_requester_interruption_resumes_only_same_target(self):
+        from ddh.requester import open_requester
+        c = await self.ticket()
+        it = self.interaction(self.staff, c)
+        await open_requester(self.b, it, self.z)
+        confirm = it.followup.send.await_args.kwargs["view"]
+        with patch.object(self.b.store, "replace_requester", side_effect=RuntimeError("unavailable")):
+            with self.assertRaises(RuntimeError):
+                await confirm.confirm.callback(it)
+        with self.assertRaises(UserError):
+            await self.b.tickets.current(self.g, c.id)
+        with self.assertRaises(UserError):
+            await open_requester(self.b, it, self.anim)
+        await open_requester(self.b, it, self.z)
+        await it.followup.send.await_args.kwargs["view"].confirm.callback(it)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.z.id)

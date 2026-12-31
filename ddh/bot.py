@@ -29,6 +29,7 @@ from ddh.commissions import account_actor, assign, install, progress, remove_acc
 from ddh.reviews import configure_reviews, recover_reviews, request_review_by_command
 from ddh.review_views import ReviewReceiptView, ReviewRequestView, open_review
 from ddh.focus import reform
+from ddh.requester import requester_command, upgrade_requester_buttons
 from ddh.directory import command_directory, split_commands
 
 log = logging.getLogger(__name__)
@@ -390,6 +391,7 @@ class Dialian(discord.Client):
         for group in split_commands(DDHCommands(self)):
             self.tree.add_command(group, guild=target)
         self.tree.add_command(command_directory, guild=target)
+        self.tree.add_command(requester_command, guild=target)
         event = await self.store.get(target.id, INVITE_KEY)
         if event and not event.get("frozen") and event.get("end", 0) > datetime.now(timezone.utc).timestamp():
             self.tree.add_command(invite_recover, guild=target)
@@ -498,6 +500,7 @@ class Dialian(discord.Client):
             for name, action in (
                 ("invite event", self.invite_event.tick),
                 ("weekly contest", self.contest.tick),
+                ("requester controls", lambda g: upgrade_requester_buttons(self, g)),
                 ("general chat guide", lambda g: publish_due(self, g, chat=True)),
                 ("ticket recovery", self.tickets.recover),
                 ("requested commission reviews", lambda g: recover_reviews(self, g)),

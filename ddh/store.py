@@ -158,6 +158,19 @@ class Store:
                 (guild_id,))).fetchall()
         return [dict(row) for row in rows]
 
+    async def replace_requester(self, guild_id, ticket, target_id):
+        """Change only the confirmed open ticket. Retain its stage and assigned artist."""
+        async with self.connect() as db:
+            cursor = await db.execute(
+                """UPDATE tickets SET owner_id=?, updated_at=?
+                   WHERE guild_id=? AND id=? AND channel_id=? AND kind='commission'
+                   AND state='open' AND stage!='delivered' AND owner_id=? AND updated_at=?""",
+                (target_id, utcnow(), guild_id, ticket["id"], ticket["channel_id"],
+                 ticket["owner_id"], ticket["updated_at"]))
+            if cursor.rowcount != 1:
+                raise RuntimeError("Requester change interrupted by a ticket update")
+            await db.commit()
+
     async def update_ticket(self, ticket_id, guild_id, **values):
         if not values or set(values) - {"channel_id", "state", "decision", "reviewer_id", "reason", "close_reason", "closed_by", "assigned_id", "stage"}:
             raise ValueError("Invalid ticket update")

@@ -13,6 +13,7 @@ from ddh.commissions import ensure_private, status_panel
 from ddh.content import add_starter, publish_guide
 from ddh.invite_event import KEY as INVITE_KEY
 from ddh.participation import report
+from ddh.requester import BUTTON as REQUESTER_BUTTON
 from ddh.reviews import send_once
 from ddh.server import UserError, channel_for, require_guild, roles_for
 from ddh.store import utcnow
@@ -200,7 +201,7 @@ async def refresh_actions(bot, guild, channel, tid, mid):
             if (msg.author.id != guild.me.id or len(msg.embeds) != 1
                     or msg.embeds[0].footer.text != f"DDH:commission:{tid}:v1"):
                 raise UserError("기존 패널 표식 확인 필요")
-            if not any(getattr(item, "custom_id", None) == BUTTON for row in msg.components for item in row.children):
+            if not {BUTTON, REQUESTER_BUTTON} <= {getattr(item, "custom_id", None) for row in msg.components for item in row.children}:
                 await msg.edit(view=CommissionActions(bot), allowed_mentions=discord.AllowedMentions.none())
             return
     await status_panel(bot, guild, channel, ticket)

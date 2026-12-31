@@ -6,6 +6,7 @@ import discord
 from ddh.blueprint import FIELDS
 from ddh.commissions import (STAGES, assign, available_developers, developer_member, form_labels,
                              progress, quote, save_account, transfer_context, transfer_snapshot)
+from ddh.requester import BUTTON as REQUESTER_BUTTON, open_requester
 from ddh.server import UserError, require_guild
 from ddh.views import GuardedView, close_now, reply, report_error
 
@@ -250,6 +251,10 @@ async def open_transfer(bot, interaction, developer=None):
 
 
 class CommissionActions(GuardedView):
+    @discord.ui.button(label="신청자 교체", emoji="👤", row=1, custom_id=REQUESTER_BUTTON)
+    async def requester(self, interaction, button):
+        await open_requester(self.bot, interaction)
+
     @discord.ui.button(label='담당자 교체', emoji='🔄', row=1, custom_id='ddh:commission:reassign:v1')
     async def reassign(self, interaction, button):
         await open_transfer(self.bot, interaction)

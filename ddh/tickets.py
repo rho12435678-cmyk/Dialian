@@ -83,6 +83,13 @@ class Tickets:
         except Exception:
             log.exception("DDH ticket audit recording failed for guild %s", guild.id)
 
+    async def check_requester_pending(self, guild_id, member_id, *, except_ticket=None):
+        from ddh.requester import PREFIX
+        for key, pending in (await self.store.settings(guild_id)).items():
+            if (key.startswith(PREFIX) and pending and key != PREFIX + str(except_ticket)
+                    and member_id in (pending["previous"], pending["target"])):
+                raise UserError("신청자 교체 처리 중입니다. 운영진에게 확인해 주세요.")
+
     async def create(self, guild, member, kind, fields):
         await self.ready(guild)
         validate_payload(kind, fields)
@@ -97,6 +104,8 @@ class Tickets:
             roles = await roles_for(guild, self.store)
             if roles["member"] not in member.roles and not await is_staff(member, self.store):
                 raise UserError("먼저 인증 채널에서 멤버 인증을 완료해 주세요.")
+            if kind == "commission":
+                await self.check_requester_pending(guild.id, member.id)
             existing = await self.store.active(guild.id, member.id, kind)
             if existing:
                 return await self.materialize(guild, existing, member, roles)
@@ -183,11 +192,14 @@ class Tickets:
             from ddh.commissions import status_panel
             await status_panel(self.bot, guild, channel, ticket)
 
-    async def current(self, guild, channel_id, *, repairing=False):
+    async def current(self, guild, channel_id, *, repairing=False, requester_change=False):
         await self.ready(guild)
         ticket = await self.store.channel_ticket(guild.id, channel_id)
         if not ticket or ticket["state"] != "open":
             raise UserError("진행 중인 DDH 문의 티켓에서만 사용할 수 있습니다.")
+        if (not requester_change and ticket["kind"] == "commission"
+                and await self.store.get(guild.id, f"commission:requester:{ticket['id']}")):
+            raise UserError("신청자 교체가 중단됐습니다. 운영진이 /신청자교체로 마무리해 주세요.")
         if (not repairing and ticket["kind"] == "commission"
                 and await self.store.get(guild.id, f"commission:assignment:{ticket['id']}")):
             raise UserError(f"담당자 변경이 중단됐습니다. 운영진이 같은 대상에게 /ddh assign을 다시 실행해 주세요. (티켓 #{ticket['id']})")
