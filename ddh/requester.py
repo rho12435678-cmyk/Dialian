@@ -5,9 +5,9 @@ import discord
 from discord import app_commands
 
 from ddh.blueprint import FIELDS, access
-from ddh.commissions import STAGES, ensure_private
+from ddh.commissions import STAGES, ensure_private, visibility_plan
 from ddh.content import embed, upsert_panel
-from ddh.server import UserError, is_staff, require_guild
+from ddh.server import UserError, is_staff, require_guild, roles_for
 from ddh.views import GuardedView
 
 BUTTON = "ddh:commission:requester:v1"
@@ -38,8 +38,8 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
     channel = await guild.fetch_channel(channel_id)
     if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
         raise UserError("원래 의뢰 채널을 확인해 주세요.")
-    extras = (pending["previous"], pending["target"]) if pending else ()
-    roles = await ensure_private(bot, guild, channel, ticket, extra_ids=extras)
+    # The picker is ephemeral and cannot change the ticket. A member who
+    # already has a direct allow may be the intended new requester.
     target = None
     if target_id is not None:
         if target_id == ticket["assigned_id"] or (target_id == ticket["owner_id"] and not pending):
@@ -48,7 +48,7 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
             target = await guild.fetch_member(target_id)
         except discord.NotFound as error:
             raise UserError("새 신청자가 서버에 없습니다.") from error
-        role = roles["member"]
+        role = (await roles_for(guild, bot.store, keys=("member",)))["member"]
         if (target.bot or target.pending or target.is_timed_out() or role.is_default()
                 or role.managed or role not in target.roles):
             raise UserError("인증된 멤버만 새 신청자가 될 수 있습니다.")
@@ -56,6 +56,13 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
         if active and active["id"] != ticket["id"]:
             raise UserError("새 신청자에게 이미 진행 중인 의뢰가 있습니다.")
         await bot.tickets.check_requester_pending(guild.id, target.id, except_ticket=ticket["id"])
+        changes = await visibility_plan(bot, guild, channel, ticket)
+        changes.pop(target.id, None)
+        if pending:
+            changes.pop(pending["previous"], None)
+        if changes and actor.id != guild.owner_id:
+            raise UserError("이 티켓에 추가 열람 권한이 있습니다. 서버 소유자가 /신청자교체로 대상과 권한을 확인해 주세요.")
+        ticket["_visibility"] = changes
     return ticket, channel, pending, target
 
 
@@ -70,7 +77,32 @@ async def retire_payment(bot, channel, ticket):
                 "기존 입금 내역은 자동 이전되지 않습니다. 담당 작가·운영진과 정산을 확인한 뒤 진행해 주세요."))
 
 
-async def replace_requester(bot, guild, channel_id, actor_id, target_id, expected):
+async def requester_policy(bot, guild, channel, ticket, actor_id, target, old, approved):
+    """Build one channel edit. Never remove an unreviewed grant."""
+    if ticket["_visibility"] != approved:
+        raise UserError("열람 권한이 바뀌었습니다. /신청자교체로 다시 확인해 주세요.")
+    policy = {m: ow for m, ow in channel.overwrites.items() if m.id not in (old, target.id)}
+    if approved:
+        if actor_id != (await bot.fetch_guild(guild.id)).owner_id:
+            raise UserError("추가 열람 권한 정리는 현재 서버 소유자만 확정할 수 있습니다.")
+        policy.setdefault(guild.default_role, discord.PermissionOverwrite()).view_channel = False
+        for member, overwrite in policy.items():
+            if member.id in approved and member.id != guild.id:
+                overwrite.view_channel = None
+        # Public legacy tickets may depend on inherited access. Keep the
+        # assigned artist, staff and bot able to see the now-private channel.
+        roles = await roles_for(guild, bot.store, keys=("staff", "admin"))
+        keep = [guild.me, *roles.values()]
+        if ticket["assigned_id"]:
+            keep.append(discord.Object(id=ticket["assigned_id"], type=discord.User))
+        for participant in keep:
+            existing = next((m for m in policy if m.id == participant.id), participant)
+            policy.setdefault(existing, discord.PermissionOverwrite()).view_channel = True
+    policy[target] = access()
+    return policy
+
+
+async def replace_requester(bot, guild, channel_id, actor_id, target_id, expected, approved):
     async with bot.mutation_lock:
         ticket, channel, pending, target = await context(bot, guild, channel_id, actor_id, target_id)
         if snapshot(ticket) != expected:
@@ -78,23 +110,26 @@ async def replace_requester(bot, guild, channel_id, actor_id, target_id, expecte
         tid = ticket["id"]
         key = PREFIX + str(tid)
         old = pending["previous"] if pending else ticket["owner_id"]
+        policy = await requester_policy(bot, guild, channel, ticket, actor_id, target, old, approved)
         if not pending:
             await bot.store.set(guild.id, key, {"previous": old, "target": target.id})
         # Keep both applicants reserved until the channel, database and panels agree.
         try:
             if ticket["owner_id"] != target.id:
                 await retire_payment(bot, channel, ticket)
-                policy = {m: ow for m, ow in channel.overwrites.items() if m.id not in (old, target.id)}
-                policy[target] = access()
+            # Also reconcile the channel on retries after a successful DB write.
+            if (ticket["owner_id"] != target.id or approved or channel.overwrites_for(target).view_channel is not True
+                    or any(member.id == old for member in channel.overwrites)):
                 edits = {}
                 if channel.topic == f"DDH ticket:{tid} owner:{old} kind:commission":
                     edits["topic"] = f"DDH ticket:{tid} owner:{target.id} kind:commission"
                 await channel.edit(overwrites=policy, **edits, reason=f"DDH 의뢰 #{tid} 신청자 교체 · {actor_id}")
                 channel = await guild.fetch_channel(channel_id)
-                updated = dict(ticket, owner_id=target.id)
-                await ensure_private(bot, guild, channel, updated)
-                if channel.overwrites_for(target).view_channel is not True:
-                    raise UserError("새 신청자의 채널 접근 권한을 확인해 주세요.")
+            updated = dict(ticket, owner_id=target.id)
+            await ensure_private(bot, guild, channel, updated)
+            if channel.overwrites_for(target).view_channel is not True:
+                raise UserError("새 신청자의 채널 접근 권한을 확인해 주세요.")
+            if ticket["owner_id"] != target.id:
                 await bot.store.replace_requester(guild.id, ticket, target.id)
                 ticket["owner_id"] = target.id
             await bot.tickets.publish_ticket(guild, channel, ticket)
@@ -118,7 +153,17 @@ class ConfirmRequester(GuardedView):
                        "새 신청자가 **이전 대화·신청서·첨부 파일**을 읽고 납품 후 후기를 작성할 수 있습니다. "
                        "공유 동의와 개인정보를 확인한 뒤 확정하세요. 이전 신청자의 개별 접근은 제거되지만 운영진 권한은 별개입니다.\n"
                        "작가와 작업 단계는 유지합니다. 봇의 이전 견적·계좌 안내를 중지하며 입금 내역은 자동 이전되지 않습니다.")
-        if pending:
+        self.changes = dict(ticket["_visibility"])
+        if self.changes:
+            targets = ", ".join(self.changes.values())
+            if len(targets) > 1250:
+                raise UserError("추가 열람 대상이 많습니다. 이 티켓의 채널 권한을 먼저 점검해 주세요.")
+            self.prompt = (f"⚠️ **소유자 확인 · 이 티켓의 열람 권한 정리**\n대상 · {targets}\n"
+                           "@everyone 보기를 차단하고 위 추가 대상의 직접 보기 허용을 해제합니다. "
+                           "운영진·봇·담당 작가와 새 신청자는 볼 수 있습니다. "
+                           "계속 열람해야 하는 대상이 있다면 확정하지 마세요.\n\n" + self.prompt)
+            self.confirm.label = "비공개 정리 후 신청자 교체"
+        elif pending:
             self.confirm.label = "중단된 교체 마무리"
 
     @discord.ui.button(label="신청자 교체 확정", style=discord.ButtonStyle.danger)
@@ -127,7 +172,7 @@ class ConfirmRequester(GuardedView):
             raise UserError("요청한 운영진이 해당 티켓에서만 확정할 수 있습니다.")
         await interaction.response.defer()
         result = await replace_requester(self.bot, interaction.guild, interaction.channel_id,
-                                         self.actor_id, self.target_id, self.expected)
+                                         self.actor_id, self.target_id, self.expected, self.changes)
         await interaction.edit_original_response(content=result, view=None, allowed_mentions=discord.AllowedMentions.none())
         self.stop()
 

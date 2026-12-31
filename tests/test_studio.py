@@ -391,8 +391,8 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(UserError, "이미"):
             await open_requester(self.b, i, self.z)
         await c.set_permissions(self.g.default_role, overwrite=discord.PermissionOverwrite(view_channel=True))
-        with self.assertRaisesRegex(UserError, "외부"):
-            await open_requester(self.b, i, self.anim)
+        with self.assertRaisesRegex(UserError, "소유자"):
+            await open_requester(self.b, self.interaction(self.staff, c), self.anim)
 
     async def test_requester_interruption_resumes_only_same_target(self):
         from ddh.requester import open_requester
@@ -410,3 +410,63 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await open_requester(self.b, it, self.z)
         await it.followup.send.await_args.kwargs["view"].confirm.callback(it)
         self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.z.id)
+
+    async def test_requester_picker_accepts_a_member_already_in_the_channel(self):
+        c = await self.ticket()
+        await c.set_permissions(self.z, overwrite=discord.PermissionOverwrite(view_channel=True))
+        it = self.interaction(self.staff, c)
+        await CommissionActions(self.b).requester.callback(it)
+        select = it.followup.send.await_args.kwargs["view"].pick
+        with patch.object(type(select), "values", new_callable=PropertyMock, return_value=[self.z]):
+            await select.callback(it)
+        view = it.edit_original_response.await_args.kwargs["view"]
+        self.assertFalse(view.changes)
+        await view.confirm.callback(it)
+        self.assertTrue(c.permissions_for(self.z).send_messages)
+        self.assertFalse(c.permissions_for(self.customer).view_channel)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.z.id)
+
+    async def test_requester_owner_previews_and_repairs_only_this_ticket(self):
+        from ddh.requester import open_requester
+        c = await self.ticket("animation")
+        await c.set_permissions(self.g.default_role, overwrite=discord.PermissionOverwrite(view_channel=None))
+        await c.set_permissions(self.r["member"], overwrite=discord.PermissionOverwrite(view_channel=True, attach_files=False))
+        await c.set_permissions(self.a, overwrite=discord.PermissionOverwrite(view_channel=True))
+        await c.set_permissions(self.z, overwrite=discord.PermissionOverwrite(view_channel=True))
+        before, other = c.overwrites, self.chat.overwrites
+        with self.assertRaisesRegex(UserError, "소유자"):
+            await open_requester(self.b, self.interaction(self.staff, c), self.z)
+        it = self.interaction(self.owner, c)
+        await open_requester(self.b, it, self.z)
+        view = it.followup.send.await_args.kwargs["view"]
+        self.assertEqual(set(view.changes), {self.g.id, self.r["member"].id, self.a.id})
+        self.assertTrue(it.followup.send.await_args.kwargs["ephemeral"])
+        self.assertIn("비공개 정리", view.confirm.label)
+        self.assertEqual(before, c.overwrites)
+        await view.confirm.callback(it)
+        self.assertIs(c.overwrites_for(self.g.default_role).view_channel, False)
+        self.assertIs(c.overwrites_for(self.r["member"]).attach_files, False)
+        self.assertFalse(c.permissions_for(self.customer).view_channel)
+        self.assertFalse(c.permissions_for(self.a).view_channel)
+        for member in (self.z, self.staff, self.anim, self.g.me):
+            self.assertTrue(c.permissions_for(member).view_channel)
+        self.assertEqual(other, self.chat.overwrites)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.z.id)
+
+    async def test_requester_no_unapproved_permission_or_owner_change(self):
+        from ddh.requester import open_requester
+        c = await self.ticket()
+        it = self.interaction(self.owner, c)
+        await open_requester(self.b, it, self.z)
+        view = it.followup.send.await_args.kwargs["view"]
+        await c.set_permissions(self.anim, overwrite=discord.PermissionOverwrite(view_channel=True))
+        before = c.overwrites
+        with self.assertRaisesRegex(UserError, "열람 권한"):
+            await view.confirm.callback(it)
+        await open_requester(self.b, it, self.z)
+        view = it.followup.send.await_args.kwargs["view"]
+        self.b.fetch_guild.return_value = SimpleNamespace(owner_id=self.staff.id)
+        with self.assertRaisesRegex(UserError, "소유자"):
+            await view.confirm.callback(it)
+        self.assertEqual(c.overwrites, before)
+        self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.customer.id)
