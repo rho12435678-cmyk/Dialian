@@ -40,7 +40,7 @@ def directory_embed(ids, *, owner=False, staff=False, creator=False):
                                  ("ddh close", "티켓 채널과 대화 즉시 삭제")])
     if staff or owner:
         section("🛠  운영진", [("ddh assign", "최초 배정·중단된 변경 복구"), ("ddh reassign", "진행 중인 의뢰 담당자 교체"),
-                            ("신청자교체", "진행 중인 의뢰 신청자 변경")])
+                            ("신청자교체", "신청자 변경 · 납품 후 정정은 소유자 전용")])
     if owner:
         section("🔑  소유자 · 서버 관리", [("분야개편", "개편 현황과 적용"), ("운영 studio", "7일 활동·채널·이전 역할 정리"), ("운영 check", "구성·권한 확인"),
                 ("운영 verify", "수동 인증"), ("운영 notices", "정기 안내 설정"), ("운영 updates", "개편 공지 전송 설정")])

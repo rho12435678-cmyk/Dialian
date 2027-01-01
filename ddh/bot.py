@@ -180,7 +180,7 @@ class DDHCommands(app_commands.Group):
             channel = await configure_reviews(self.bot, interaction.guild, category=category)
         await reply(interaction, f"{channel.mention}에 현재 커미션 카테고리 권한을 동기화했습니다. 납품 완료된 의뢰의 신청자는 후기 버튼으로 별점과 내용을 남길 수 있습니다.")
 
-    @app_commands.command(name="review", description="납품 완료된 현재 의뢰의 신청자가 별점 후기 작성")
+    @app_commands.command(name="review", description="신청자는 납품 후기 작성 · 운영진은 신청자 확인 및 정정 안내")
     @app_commands.guild_only()
     async def review(self, interaction: discord.Interaction):
         require_guild(interaction.guild, self.bot.settings)

@@ -164,11 +164,19 @@ class Store:
             cursor = await db.execute(
                 """UPDATE tickets SET owner_id=?, updated_at=?
                    WHERE guild_id=? AND id=? AND channel_id=? AND kind='commission'
-                   AND state='open' AND stage!='delivered' AND owner_id=? AND updated_at=?""",
+                   AND state='open' AND stage=? AND owner_id=? AND updated_at=?
+                   AND NOT EXISTS (SELECT 1 FROM commission_reviews r
+                       WHERE r.guild_id=tickets.guild_id AND r.ticket_id=tickets.id AND
+                       (r.rating IS NOT NULL OR r.submitted_at IS NOT NULL OR r.published_at IS NOT NULL))""",
                 (target_id, utcnow(), guild_id, ticket["id"], ticket["channel_id"],
-                 ticket["owner_id"], ticket["updated_at"]))
+                 ticket["stage"], ticket["owner_id"], ticket["updated_at"]))
             if cursor.rowcount != 1:
                 raise RuntimeError("Requester change interrupted by a ticket update")
+            # Keep the author of an unsubmitted request in step with the ticket,
+            # even across a restart between this commit and the Discord prompt.
+            await db.execute("""UPDATE commission_reviews SET owner_id=?, prompted_at=NULL, requested_at=?
+                WHERE guild_id=? AND ticket_id=? AND rating IS NULL AND submitted_at IS NULL AND published_at IS NULL""",
+                (target_id, utcnow(), guild_id, ticket["id"]))
             await db.commit()
 
     async def update_ticket(self, ticket_id, guild_id, **values):
@@ -211,9 +219,12 @@ class Store:
             await db.execute("""INSERT INTO commission_reviews
                 (guild_id,ticket_id,owner_id,developer_id,field,requested_at) VALUES (?,?,?,?,?,?)
                 ON CONFLICT(guild_id,ticket_id) DO UPDATE SET
-                  developer_id=excluded.developer_id, requested_at=excluded.requested_at, prompted_at=NULL
-                WHERE commission_reviews.rating IS NULL
-                  AND commission_reviews.developer_id != excluded.developer_id""",
+                  owner_id=excluded.owner_id, developer_id=excluded.developer_id,
+                  requested_at=excluded.requested_at, prompted_at=NULL
+                WHERE commission_reviews.rating IS NULL AND commission_reviews.submitted_at IS NULL
+                  AND commission_reviews.published_at IS NULL
+                  AND (commission_reviews.developer_id != excluded.developer_id
+                       OR commission_reviews.owner_id != excluded.owner_id)""",
                 (guild_id, ticket['id'], ticket['owner_id'], ticket['assigned_id'],
                  json.loads(ticket['fields'])['_field'], utcnow()))
             await db.commit()

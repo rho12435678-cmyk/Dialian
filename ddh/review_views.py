@@ -1,13 +1,44 @@
 """Persistent ticket review entry, private star picker, then a public-review modal."""
 import discord
 
-from ddh.reviews import eligible_review, review_channel, submit_review
-from ddh.server import UserError, require_guild
+from ddh.commissions import STAGES
+from ddh.reviews import eligible_review, require_active_field, review_channel, review_ticket, submit_review
+from ddh.server import UserError, is_staff, require_guild
 from ddh.views import GuardedView, close_now, reply, report_error
 
 
 async def open_review(bot, interaction):
     await interaction.response.defer(ephemeral=True, thinking=True)
+    guild = interaction.guild
+    ticket = await review_ticket(bot, guild, interaction.channel_id)
+    if interaction.user.id != ticket["owner_id"]:
+        actor = await guild.fetch_member(interaction.user.id)
+        if not await is_staff(actor, bot.store) and actor.id != ticket["assigned_id"]:
+            raise UserError("현재 신청자만 작성할 수 있어요. 신청자가 바뀌었다면 운영진에게 기록 정정을 요청해 주세요.")
+        require_active_field(ticket)
+        row = await bot.store.commission_review(guild.id, ticket["id"])
+        text = (f"**의뢰 #{ticket['id']} · {STAGES.get(ticket['stage'], '상태 확인 필요')}**\n"
+                f"등록된 신청자 <@{ticket['owner_id']}> · 이 계정만 별점을 남길 수 있어요.\n")
+        view = None
+        if row and row["rating"] is not None:
+            text += "이미 제출된 후기입니다. 신청자와 평가는 변경되지 않습니다."
+        elif ticket["state"] != "open":
+            text += "종료된 의뢰입니다. 신청자 기록을 확인해 주세요."
+        elif not ticket.get("assigned_id"):
+            text += "먼저 운영진이 `/ddh assign`으로 담당 작가를 배정해 주세요."
+        else:
+            if ticket["stage"] == "delivered":
+                text += "기록이 맞으면 `/ddh review-request`로 후기 버튼을 다시 보낼 수 있어요."
+            else:
+                text += "작업이 끝났다면 신청자 확인 후 `/ddh complete`로 납품을 완료하세요."
+            if actor.id == guild.owner_id:
+                from ddh.requester import PickRequester
+                view = PickRequester(bot, actor.id, ticket)
+                text += "\n신청자가 다르면 아래에서 실제 의뢰인을 선택하고 다음 화면에서 확정하세요."
+            else:
+                text += "\n기록이 다르면 서버 소유자에게 `/신청자교체`를 요청해 주세요."
+        await interaction.followup.send(text, view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        return
     ticket = await eligible_review(bot, interaction.guild, interaction.channel, interaction.user)
     await review_channel(bot, interaction.guild)
     existing = await bot.store.commission_review(interaction.guild.id, ticket['id'])

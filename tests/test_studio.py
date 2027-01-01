@@ -470,3 +470,81 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             await view.confirm.callback(it)
         self.assertEqual(c.overwrites, before)
         self.assertEqual((await self.b.tickets.current(self.g, c.id))["owner_id"], self.customer.id)
+
+    async def test_owner_repairs_delivered_request_from_review_then_only_new_customer_rates(self):
+        from ddh.reviews import configure_reviews, submit_review
+        from ddh.review_views import open_review, ReviewRequestView, ReviewRatingView
+        b, g = self.b, self.g
+        dest = await configure_reviews(b, g)
+        c = await self.ticket()
+        await progress(b, g, c, self.a, "delivered")
+        tid = (await b.tickets.current(g, c.id))["id"]
+        it = self.interaction(self.owner, c)
+        await open_review(b, it)
+        answer = it.followup.send.await_args
+        self.assertTrue(answer.kwargs["ephemeral"])
+        self.assertIn(f"<@{self.customer.id}>", answer.args[0])
+        select = answer.kwargs["view"].pick
+        with patch.object(type(select), "values", new_callable=PropertyMock, return_value=[self.z]):
+            await select.callback(it)
+        confirm = it.edit_original_response.await_args.kwargs["view"]
+        self.assertIn("납품 후", confirm.confirm.label)
+        self.assertEqual((await b.store.commission_review(g.id, tid))["owner_id"], self.customer.id)
+        await confirm.confirm.callback(it)
+        ticket = await b.tickets.current(g, c.id)
+        row = await b.store.commission_review(g.id, tid)
+        self.assertEqual((ticket["stage"], ticket["owner_id"], row["owner_id"], row["developer_id"]),
+                         ("delivered", self.z.id, self.z.id, self.a.id))
+        self.assertIsInstance(c.messages[-1].view, ReviewRequestView)
+        self.assertIn(f"<@{self.z.id}>", c.messages[-1].embeds[0].description)
+        with self.assertRaises(UserError):
+            await submit_review(b, g, c, self.customer, 5, "이전 신청자")
+        review = self.interaction(self.z, c)
+        await open_review(b, review)
+        self.assertIsInstance(review.followup.send.await_args.kwargs["view"], ReviewRatingView)
+        await submit_review(b, g, c, self.z, 4, "결과가 좋아요")
+        self.assertEqual(len(dest.messages), 1)
+        self.assertEqual(dest.messages[0].embeds[0].fields[0].value, f"<@{self.z.id}>")
+        with self.assertRaisesRegex(UserError, "이미 후기"):
+            await confirm.confirm.callback(it)
+
+    async def test_owner_repair_cannot_change_a_review_submitted_during_preview(self):
+        from ddh.requester import open_requester
+        from ddh.reviews import configure_reviews, submit_review
+        b, g = self.b, self.g
+        await configure_reviews(b, g)
+        c = await self.ticket("animation")
+        await progress(b, g, c, self.anim, "delivered")
+        it = self.interaction(self.owner, c)
+        await open_requester(b, it, self.z)
+        confirm = it.followup.send.await_args.kwargs["view"]
+        before = c.overwrites
+        row = await submit_review(b, g, c, self.customer, 5, "완료")
+        with self.assertRaisesRegex(UserError, "이미 후기"):
+            await confirm.confirm.callback(it)
+        self.assertEqual(before, c.overwrites)
+        self.assertEqual(await b.store.commission_review(g.id, row["ticket_id"]), row)
+
+    async def test_unlinked_channel_and_pending_transfer_are_distinct_errors(self):
+        from ddh.review_views import open_review
+        with self.assertRaisesRegex(UserError, "연결된 의뢰 기록"):
+            await open_review(self.b, self.interaction(self.owner, self.chat))
+        c = await self.ticket()
+        t = await self.b.tickets.current(self.g, c.id)
+        await self.b.store.set(self.g.id, f"commission:requester:{t['id']}", {"target": self.z.id})
+        with self.assertRaisesRegex(UserError, "변경이 아직"):
+            await open_review(self.b, self.interaction(self.customer, c))
+
+    async def test_old_draft_cannot_credit_previous_applicant(self):
+        from ddh.reviews import configure_reviews, submit_review
+        b, g = self.b, self.g
+        dest = await configure_reviews(b, g)
+        c = await self.ticket()
+        await progress(b, g, c, self.a, "delivered")
+        async with b.store.connect() as db:
+            await db.execute("UPDATE commission_reviews SET owner_id=?", (self.z.id,))
+            await db.commit()
+        row = await submit_review(b, g, c, self.customer, 5, "잘 받았습니다")
+        self.assertEqual(row["owner_id"], self.customer.id)
+        self.assertEqual(dest.messages[0].embeds[0].fields[0].value, f"<@{self.customer.id}>")
+        self.assertNotIn("의뢰자", [r.name for r in self.z.roles])

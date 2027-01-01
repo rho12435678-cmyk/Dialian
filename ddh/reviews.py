@@ -88,15 +88,28 @@ async def configure_reviews(bot, guild, *, category=None):
     return channel
 
 
-async def eligible_review(bot, guild, channel, actor):
+async def review_ticket(bot, guild, channel_id):
     require_guild(guild, bot.settings)
-    ticket = await bot.store.channel_ticket(guild.id, channel.id)
-    if not ticket or ticket['kind'] != 'commission' or ticket['owner_id'] != actor.id:
-        raise UserError('이 의뢰의 신청자만 후기를 작성할 수 있습니다.')
+    ticket = await bot.store.channel_ticket(guild.id, channel_id)
+    if not ticket:
+        raise UserError("이 채널에 연결된 의뢰 기록이 없어요. 원래 의뢰 티켓에서 실행해 주세요.")
+    if ticket['kind'] != 'commission':
+        raise UserError("일반 문의에서는 후기를 작성할 수 없어요. 작품 의뢰 티켓에서 실행해 주세요.")
+    if (await bot.store.get(guild.id, f"commission:requester:{ticket['id']}")
+            or await bot.store.get(guild.id, f"commission:assignment:{ticket['id']}")):
+        raise UserError("신청자 또는 작가 변경이 아직 끝나지 않았어요. 운영진이 변경을 마친 뒤 다시 시도해 주세요.")
+    return ticket
+
+
+async def eligible_review(bot, guild, channel, actor):
+    ticket = await review_ticket(bot, guild, channel.id)
+    if ticket['owner_id'] != actor.id:
+        raise UserError("현재 등록된 신청자만 작성할 수 있어요. 신청자 기록이 다르면 운영진에게 정정을 요청해 주세요.")
     require_active_field(ticket)
     if ticket['stage'] != 'delivered' or ticket['state'] not in ('open', 'closed') or not ticket.get('assigned_id'):
         raise UserError('담당 개발자 또는 운영진의 납품 완료 처리 후 후기를 작성할 수 있습니다.')
     actor = await guild.fetch_member(actor.id)
+    channel = await guild.fetch_channel(channel.id)
     member_id = await bot.store.get(guild.id, 'role:member')
     if (actor.bot or actor.pending or actor.is_timed_out()
             or not any(role.id == member_id for role in actor.roles)
@@ -130,6 +143,12 @@ async def deliver_prompt(bot, guild, channel, row, *, resend=False):
     if (not ticket or ticket['stage'] != 'delivered' or ticket['state'] not in ('open', 'closed')
             or ticket.get('assigned_id') != row['developer_id']):
         return
+    if await bot.store.get(guild.id, f"commission:requester:{ticket['id']}"):
+        return
+    if ticket['owner_id'] != row['owner_id']:
+        row = await bot.store.request_review(guild.id, ticket)
+        if row['rating'] is not None:
+            return
     await ensure_private(bot, guild, channel, ticket)
     from ddh.review_views import ReviewRequestView
     card = embed('⭐ 납품 완료 · 별점 후기',
@@ -140,7 +159,7 @@ async def deliver_prompt(bot, guild, channel, row, *, resend=False):
     if resend:
         await channel.send(embed=card, view=view, allowed_mentions=discord.AllowedMentions.none())
     else:
-        key = f"review-request:{row['ticket_id']}:{row['developer_id']}"
+        key = f"review-request:{row['ticket_id']}:{row['developer_id']}:{row['owner_id']}"
         await send_once(bot, channel, key, card, row['requested_at'], view=view)
     await bot.store.mark_review(guild.id, row['ticket_id'])
 
@@ -148,8 +167,9 @@ async def deliver_prompt(bot, guild, channel, row, *, resend=False):
 async def request_review_by_command(bot, guild, channel, actor):
     require_guild(guild, bot.settings)
     async with bot.mutation_lock:
-        ticket = await bot.store.channel_ticket(guild.id, channel.id)
-        if not ticket or ticket['kind'] != 'commission' or ticket['state'] not in ('open', 'closed'):
+        ticket = await review_ticket(bot, guild, channel.id)
+        channel = await guild.fetch_channel(channel.id)
+        if ticket['state'] not in ('open', 'closed'):
             raise UserError('작품 의뢰 티켓에서 실행해 주세요.')
         require_active_field(ticket)
         await manager(bot, guild, actor, ticket)
@@ -289,6 +309,8 @@ async def submit_review(bot, guild, channel, actor, rating, body, *, developer_i
             raise UserError('담당자가 변경되었습니다. 현재 의뢰에서 후기를 다시 열어 주세요.')
         destination = await review_channel(bot, guild)
         row = await bot.store.request_review(guild.id, ticket)
+        if row['owner_id'] != actor.id:
+            raise UserError("이전 신청자의 후기 기록이 남아 있어 제출을 중단했습니다. 운영진에게 확인해 주세요.")
         if row['rating'] is None:
             await bot.store.submit_review(guild.id, ticket['id'], rating, body.strip(), destination.id)
             row = await bot.store.commission_review(guild.id, ticket['id'])

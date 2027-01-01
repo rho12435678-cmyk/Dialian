@@ -30,8 +30,18 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
     if not await is_staff(actor, bot.store):
         raise UserError("운영진만 의뢰 신청자를 교체할 수 있습니다.")
     ticket = await bot.tickets.current(guild, channel_id, requester_change=True)
-    if not supported(ticket) or await bot.store.commission_review(guild.id, ticket["id"]):
-        raise UserError("납품 전 GFX·애니메이션 의뢰에서만 신청자를 교체할 수 있습니다.")
+    if ticket["kind"] != "commission" or json.loads(ticket["fields"]).get("_field") not in FIELDS:
+        raise UserError("GFX·애니메이션 의뢰에서만 신청자를 변경할 수 있습니다.")
+    row = await bot.store.commission_review(guild.id, ticket["id"])
+    if row and (row["rating"] is not None or row["submitted_at"] or row["published_at"]):
+        raise UserError("이미 후기가 제출되어 신청자를 변경할 수 없습니다.")
+    if ticket["stage"] == "delivered":
+        if actor.id != guild.owner_id or actor.id != (await bot.fetch_guild(guild.id)).owner_id:
+            raise UserError("납품 후 신청자 기록 정정은 서버 소유자만 할 수 있습니다.")
+        if not ticket.get("assigned_id"):
+            raise UserError("납품한 담당 작가 기록을 먼저 확인해 주세요.")
+    elif not supported(ticket):
+        raise UserError("진행 중인 GFX·애니메이션 의뢰에서만 신청자를 변경할 수 있습니다.")
     pending = await bot.store.get(guild.id, PREFIX + str(ticket["id"]))
     if pending and target_id is not None and pending["target"] != target_id:
         raise UserError(f"중단된 교체가 있습니다. 같은 대상 <@{pending['target']}>으로 다시 시도해 주세요.")
@@ -138,6 +148,11 @@ async def replace_requester(bot, guild, channel_id, actor_id, target_id, expecte
             await bot.store.set(guild.id, key, None)
         except (discord.HTTPException, UserError) as error:
             raise UserError(f"교체가 중단됐습니다. 권한을 확인하고 /신청자교체 대상 <@{target.id}>으로 재시도해 주세요.") from error
+        if ticket["stage"] == "delivered":
+            from ddh.reviews import request_review
+            await request_review(bot, guild, channel, ticket)
+            return (f"의뢰 #{tid} · 신청자를 <@{target.id}>로 정정했습니다. 납품 완료 상태를 유지합니다. "
+                    "정정된 신청자가 이 티켓에서 `/ddh review`로 작성할 수 있습니다.")
         return f"의뢰 #{tid} 신청자 교체 완료 · <@{old}> → <@{target.id}> · {STAGES[ticket['stage']]} 유지"
 
 
@@ -153,6 +168,10 @@ class ConfirmRequester(GuardedView):
                        "새 신청자가 **이전 대화·신청서·첨부 파일**을 읽고 납품 후 후기를 작성할 수 있습니다. "
                        "공유 동의와 개인정보를 확인한 뒤 확정하세요. 이전 신청자의 개별 접근은 제거되지만 운영진 권한은 별개입니다.\n"
                        "작가와 작업 단계는 유지합니다. 봇의 이전 견적·계좌 안내를 중지하며 입금 내역은 자동 이전되지 않습니다.")
+        if ticket["stage"] == "delivered":
+            self.confirm.label = "납품 후 신청자 정정 확정"
+            self.prompt = ("**납품 완료 · 후기 작성자 정정**\n실제 의뢰인인지 확인하세요. "
+                           "기존 신청자의 후기 작성 권한이 사라지고 새 신청자에게 후기 버튼을 보냅니다.\n\n" + self.prompt)
         self.changes = dict(ticket["_visibility"])
         if self.changes:
             targets = ", ".join(self.changes.values())
@@ -212,7 +231,7 @@ async def open_requester(bot, interaction, member=None):
     await interaction.followup.send(message, view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
-@app_commands.command(name="신청자교체", description="운영진 전용 · 진행 중인 GFX·애니메이션 의뢰의 신청자를 변경")
+@app_commands.command(name="신청자교체", description="운영진 신청자 교체 · 납품 후에는 후기 제출 전 서버 소유자만 정정")
 @app_commands.guild_only()
 @app_commands.describe(대상="새 신청자 (생략하면 멤버 검색)")
 async def requester_command(interaction: discord.Interaction, 대상: discord.Member | None = None):
