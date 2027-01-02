@@ -30,7 +30,7 @@ def directory_embed(ids, *, owner=False, staff=False, creator=False):
         card.add_field(name=title, value=text, inline=False)
 
     card = discord.Embed(title="DDH  ·  명령어 안내", colour=0x7767E6,
-        description="**GFX  /  ANIMATION**\n의뢰는 의뢰안내의 **작품 의뢰 시작** 버튼으로 접수하세요.\n"
+        description="**GFX  /  ANIMATION  /  MODELING**\n의뢰는 의뢰안내의 **작품 의뢰 시작** 버튼으로 접수하세요.\n"
                     "명령어를 누르면 입력창이 열립니다. 티켓 전용 명령은 해당 티켓 안에서 사용하세요.")
     section("💬  멤버와 의뢰자", [("ddh contest", "주간 출품·작품 목록·투표"), ("ddh status", "봇 연결 상태"), ("ddh review", "납품 후 별점과 후기 남기기")])
     if creator or owner or staff:

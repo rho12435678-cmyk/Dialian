@@ -15,7 +15,7 @@ from ddh.views import reply
 
 KEY = STUDIO_KEY
 PRIOR = "owner:gfx-animation:v1"
-REASON = "DDH 소유자 요청 · Roblox GFX와 애니메이션 분야 개편"
+REASON = "DDH 소유자 요청 · Roblox GFX·애니메이션·모델링 분야 개편"
 OLD_TOPICS = {
     "general": "Dial Dev Hub · Roblox 개발자 커뮤니티",
     "ideas": "게임과 커뮤니티 아이디어: 제안 / 기대 효과 / 필요한 작업",
@@ -34,13 +34,36 @@ PANELS = {
 }
 
 
+def modeling_tags(channel, *, append=True):
+    tags = list(channel.available_tags)
+    if any(tag.name == "모델링" for tag in tags):
+        return None
+    archived = [t for t in tags if t.name == "보관·모델링"]
+    if len(archived) > 1:
+        raise UserError("모델링 보관 태그 중복")
+    if archived:
+        original = archived[0]
+        restored = copy(original)
+        restored.name = "모델링"
+        if original.moderated and not original.emoji:
+            restored.moderated = False
+        tags[tags.index(original)] = restored
+        return tags
+    if not append:
+        return None
+    if len(tags) >= 20:
+        raise UserError("태그 공간 부족")
+    return [*tags, discord.ForumTag(name="모델링")]
+
+
 def focused_tags(channel, key):
     """Keep IDs on historical posts and never evict user-defined tags."""
-    old = {"portfolio": {"UI", "복장", "VFX", "모델링", "빌딩", "스크립팅"},
+    old = {"portfolio": {"UI", "복장", "VFX", "빌딩", "스크립팅"},
            "questions": {"스크립팅"}}.get(key, set())
-    tags = list(channel.available_tags)
+    restored = modeling_tags(channel, append=False)
+    tags = restored or list(channel.available_tags)
     names = {tag.name for tag in tags}
-    changed = False
+    changed = restored is not None
     for i, tag in enumerate(tags):
         if tag.name in old and not tag.emoji and not tag.moderated:
             if "보관·" + tag.name in names:
@@ -64,11 +87,11 @@ def focused_embed(card, pictures, panel=None):
     replacements = {
         "Roblox 개발자가 작품을 공유하고, 게임 제작자가 필요한 개발자와 협업 파트너를 찾는 커뮤니티입니다.": DESCRIPTION,
         "DDH는 Roblox 개발자와 게임 제작자를 연결하는 커뮤니티입니다.": DESCRIPTION,
-        "GFX·UI·복장·스크립팅·VFX·빌딩·모델링·애니메이션": "GFX 디자이너 · 애니메이터",
-        "GFX · UI · 복장 · 스크립팅 · VFX · 빌딩 · 모델링 · 애니메이션": "Roblox GFX · 애니메이션",
+        "GFX·UI·복장·스크립팅·VFX·빌딩·모델링·애니메이션": "GFX 디자이너 · 애니메이터 · 모델러",
+        "GFX · UI · 복장 · 스크립팅 · VFX · 빌딩 · 모델링 · 애니메이션": "Roblox GFX · 애니메이션 · 모델링",
         "② 개발자 찾기 · 작품 알리기": "② 작가 찾기 · 작품 알리기",
         " · 개발 질문 ": " · 배움과 질문 ",
-        "**개발자 신청** — 분야 선택 후": "**개발자 신청** — GFX와 애니메이션 중 한 분야 또는 두 분야를 선택한 후",
+        "**개발자 신청** — 분야 선택 후": "**개발자 신청** — GFX·애니메이션·모델링 중 지원할 분야를 모두 선택한 후",
     }
 
     def updated(text):
@@ -180,7 +203,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
             skipped.append(f"{field} 역할 이름·색상")
             continue
         params = {}
-        if role.name == old_name and not (state.get(PRIOR) or state.get(f"{PRIOR}:{field}")):
+        if role.name == old_name and target != old_name and not (state.get(PRIOR) or state.get(f"{PRIOR}:{field}")):
             params["name"] = target
         if field in FIELD_COLOURS and role.colour.value == 0xF1C40F:
             params["colour"] = discord.Colour(FIELD_COLOURS[field])
@@ -197,7 +220,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
     review = channels.get(tracked("channel:", "commission_reviews"))
     if isinstance(review, discord.TextChannel) and review.topic == "완료된 의뢰의 신청자가 남긴 별점 후기 · 티켓의 후기 버튼 이용":
         queue("review-topic", f"{review.mention} 후기 안내", review,
-              topic="Roblox GFX · 애니메이션 | 납품 후 신청자가 작성한 별점과 후기")
+              topic="Roblox GFX · 애니메이션 · 모델링 | 납품 후 신청자가 작성한 별점과 후기")
 
     for spec in CHANNELS:
         if spec.key not in OLD_TOPICS or state.get(f"{KEY}:{spec.key}"):
@@ -261,7 +284,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
     lines = [f"**DDH · {'적용 결과' if apply else '미리보기'}**",
              *summary,
              "Discord 인증 Medium · 계정 생성 5분 후 버튼 인증 · 적용 완료 시 멤버 역할 공지 1회",
-             "GFX · 애니메이션 신규 의뢰와 후기 | 기존 역할 보유자·권한·글·티켓 유지",
+             "GFX · 애니메이션 · 모델링 신규 의뢰와 후기 | 기존 역할 보유자·권한·글·티켓 유지",
              "종료 분야의 기본 포럼 태그는 ID를 보존하고 ‘보관’으로 표시해 운영진만 붙일 수 있습니다."]
     if any(key == "description" for key, *_ in changes):
         lines.extend([f"현재 소개  {(live.description or '없음')[:160]}", f"새 소개  {DESCRIPTION}"])
@@ -296,7 +319,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
     return "\n".join(lines)
 
 
-@app_commands.command(name="분야개편", description="DDH 소유자 전용 · GFX와 애니메이션 개편 미리보기 및 한 번 적용")
+@app_commands.command(name="분야개편", description="DDH 소유자 전용 · GFX·애니메이션·모델링 개편 미리보기 및 한 번 적용")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.describe(apply="True면 서버 개편·인증 Medium 적용 후 멤버 역할 공지 1회")

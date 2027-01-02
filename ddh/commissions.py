@@ -13,6 +13,7 @@ from ddh.server import UserError, channel_for, is_staff, require_guild, roles_fo
 BRIEFS = {
     "gfx": ("장면·인물·분위기", "해상도·사용처·참고 이미지"),
     "animation": ("동작 목록·길이·루프 여부", "R6·R15·리그·참고 영상"),
+    "modeling": ("모델 종류·용도·스타일", "폴리곤 수·텍스처·파일 형식·참고 자료"),
 }
 STAGES = {"received": "접수·담당자 대기", "assigned": "담당자 배정", "quoted": "견적 안내",
           "working": "제작 중", "revision": "검수·수정", "delivered": "납품·완료 확인"}
@@ -36,7 +37,7 @@ def validate_commission(fields):
 
 
 def eligible_developer(member, roles, field=None):
-    has_field = roles[f"field:{field}"] in member.roles if field else (
+    has_field = roles.get(f"field:{field}") in member.roles if field else (
         roles["developer"] in member.roles or any(roles[f"field:{key}"] in member.roles for key in ALL_FIELDS if f"field:{key}" in roles))
     return (not member.bot and not member.pending and not member.is_timed_out()
             and roles["member"] in member.roles and has_field)
@@ -46,6 +47,8 @@ async def available_developers(bot, guild, field, *, requester_id):
     require_guild(guild, bot.settings)
     form_labels(field)
     roles = await roles_for(guild, bot.store)
+    if f"field:{field}" not in roles:
+        raise UserError("분야 역할 연결을 확인 중이에요. 운영진에게 /ddh status 확인을 요청해 주세요.")
     # Member cache is intentionally disabled in this bot. Fetch the full REST
     # roster, including offline developers, rather than using Role.members.
     try:

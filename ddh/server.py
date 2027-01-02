@@ -1,7 +1,7 @@
 """Repeatable provisioning of explicitly managed DDH resources."""
 import discord
 
-from ddh.blueprint import (CATEGORIES, CHANNELS, DESCRIPTION, FIELDS, ROLE_ALIASES, ROLES, overwrites, commission_hub_overwrites,
+from ddh.blueprint import (CATEGORIES, CHANNELS, DESCRIPTION, FIELDS, MODELING_KEY, ROLE_ALIASES, ROLES, overwrites, commission_hub_overwrites,
                            role_permissions, strict_readonly_overwrites)
 
 REQUIRED_PERMISSIONS = (
@@ -18,6 +18,10 @@ class UserError(Exception):
 
 def unsafe_role_permissions(role):
     """Basic community permissions are allowed; privileged grants are not."""
+    return unsafe_permissions(role.permissions)
+
+
+def unsafe_permissions(permissions):
     unsafe = (
         "administrator", "manage_guild", "manage_roles", "manage_channels",
         "manage_messages", "manage_webhooks", "manage_threads",
@@ -25,7 +29,7 @@ def unsafe_role_permissions(role):
         "manage_nicknames", "manage_events", "manage_expressions", "view_audit_log",
         "mute_members", "deafen_members", "move_members",
     )
-    return [name for name in unsafe if getattr(role.permissions, name, False)]
+    return [name for name in unsafe if getattr(permissions, name, False)]
 
 def require_guild(guild, settings):
     if guild is None or guild.id != settings.guild_id:
@@ -48,6 +52,14 @@ async def is_staff(member, store):
 
 async def roles_for(guild, store, *, keys=ROLES):
     roles = {key: guild.get_role(await store.get(guild.id, f"role:{key}", 0)) for key in keys}
+    if ("field:modeling" in roles and not await store.get(guild.id, MODELING_KEY)
+            and not await store.get(guild.id, MODELING_KEY + ":role")):
+        roles["field:modeling"] = None
+    if keys is ROLES and roles.get("field:modeling") is None:
+        # Don't block unrelated features during the one-time field upgrade.
+        roles.pop("field:modeling")
+    if "field:modeling" in roles and roles["field:modeling"] is None:
+        raise UserError("모델러 역할 연결을 확인해 주세요. 소유자는 /ddh status에서 확인할 수 있습니다.")
     if any(role is None for role in roles.values()):
         raise UserError("필수 역할이 없습니다. 관리자가 /운영 setup apply:True를 다시 실행해 주세요.")
     return roles
@@ -236,6 +248,8 @@ async def provision(guild, store, settings):
         if (spec.key == "rules" and found["channel:rules"] is None and guild.rules_channel is None
                 and "COMMUNITY" in guild.features and guild.me.guild_permissions.manage_guild):
             await guild.edit(rules_channel=channel, reason="DDH 소유자 초기 구성: 규칙 채널")
+    if not await store.get(guild.id, "setup_complete", False):
+        await store.set(guild.id, MODELING_KEY, True)
     await store.set(guild.id, "news_format_pending", news_pending)
     return len(ROLES), len(CATEGORIES), len(CHANNELS)
 

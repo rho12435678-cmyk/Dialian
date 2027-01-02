@@ -149,7 +149,7 @@ async def inspect_studio(bot, guild, actor_id):
         icon = next((emoji for keyword, emoji in (
             ("후기", "⭐"), ("공지", "📢"), ("규칙", "📜"), ("인증", "✅"), ("강좌", "📚"),
             ("의뢰", "📩"), ("커미션", "📩"), ("작품", "🖼️"), ("피드백", "📝"), ("질문", "💡"),
-            ("애니", "🎞️"), ("animation", "🎞️"), ("gfx", "🎨"), ("이벤트", "🎉"),
+            ("애니", "🎞️"), ("animation", "🎞️"), ("gfx", "🎨"), ("모델", "🧊"), ("model", "🧊"), ("이벤트", "🎉"),
             ("자료", "📂"), ("홍보", "📣"), ("로그", "🗂️")) if keyword in channel.name.lower()), fallback)
         prefix(plan, channels, channel, icon)
     for ticket in opened:
@@ -297,12 +297,12 @@ async def welcome(bot, guild):
     news = await channel_for(guild, bot.store, "announcements")
     if not isinstance(news, discord.TextChannel) or not news.permissions_for(member).view_channel:
         raise UserError("멤버가 볼 수 있는 공지 채널을 확인해 주세요.")
-    card = discord.Embed(title="🎬 DDH 작업실 · 한 장의 GFX, 3초의 애니메이션",
+    card = discord.Embed(title="🎬 DDH 작업실 · GFX · 애니메이션 · 모델링",
                          description=DESCRIPTION, colour=0x42C6DB)
     for key, title, text in (
-        ("pictures", "연습작도 환영해요", "이번 주 주제는 **착지**입니다. 캐릭터가 땅에 닿는 순간을 한 장의 GFX나 3초 이내의 동작으로 표현해 보세요. 이전에 만든 작업도 좋아요."),
+        ("pictures", "연습작도 환영해요", "이번 주 주제는 **착지**입니다. 캐릭터가 땅에 닿는 순간을 한 장의 GFX나 3초 동작으로 표현하거나, 착지할 발판을 모델링해 보세요. 이전에 만든 작업도 좋아요."),
         ("questions", "함께 배우기", "그림자가 너무 진한가요? 발이 미끄러져 보이나요? 막힌 지점을 하나만 질문해 주세요. 다른 분의 글에는 좋은 점 하나와 다음에 시도할 점 하나를 남겨 주세요."),
-        ("commission_panel", "제작 의뢰", "GFX와 애니메이션 중 원하는 분야와 작가를 선택하고 비공개 티켓에서 일정과 조건을 상의하세요."),
+        ("commission_panel", "제작 의뢰", "GFX·애니메이션·모델링 중 원하는 분야와 작가를 선택하고 비공개 티켓에서 일정과 조건을 상의하세요."),
     ):
         target = await channel_for(guild, bot.store, key)
         if not target.permissions_for(member).view_channel:

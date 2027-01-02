@@ -14,7 +14,7 @@ async def publish_commission_hub(bot, guild, channel=None):
     if not isinstance(channel, discord.TextChannel):
         return None
     card = embed('🛒 DDH · 작품 제작 의뢰',
-        'Roblox GFX · 애니메이션')
+        'Roblox GFX · 애니메이션 · 모델링')
     card.add_field(name='① 신청 방법', value=(
         '**작품 의뢰 시작 → 분야 → 개발자 → 간단 신청서**\n'
         '참고 이미지·파일은 티켓이 열린 뒤 첨부해도 됩니다.'), inline=False)

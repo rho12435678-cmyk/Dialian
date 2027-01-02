@@ -85,7 +85,7 @@ async def retire_update_alerts_panel(bot, guild):
 PANELS_VERSION = "2026-11-commission-tickets-v3"
 GUIDE_VERSION = "2026-12-studio-guide-v5"
 START_HERE = "🎬 첫 작업을 올려 보세요"
-GUIDE_INTRO = "Roblox **GFX · 애니메이션**을 함께 배워요."
+GUIDE_INTRO = "Roblox **GFX · 애니메이션 · 모델링**을 함께 배워요."
 
 
 async def guide_link(guild, store, key):
@@ -329,7 +329,7 @@ async def publish_support(bot, guild):
     commission_hint = f"**작품 제작 의뢰**는 {hub.mention}에서 신청 방법·가격 안내를 확인하고 접수하세요.\n\n" if hub else ""
     card = embed("DDH 문의·신청",
         commission_hint
-        + "**개발자 신청** — GFX와 애니메이션 중 한 분야 또는 두 분야를 선택한 후 작업물을 티켓에 첨부할 수 있습니다.\n"
+        + "**개발자 신청** — GFX·애니메이션·모델링 중 지원할 분야를 모두 선택한 후 작업물을 티켓에 첨부할 수 있습니다.\n"
         "**파트너 문의 / 서버 피드백 / 거래·도용 신고**는 아래에서 접수하세요.\n\n"
         "일반 문의는 신청자·운영진만 열람합니다. 일반 신청자는 직접 종료할 수 없으며 운영진이 종료합니다.\n"
         "문의 종료 시 채널이 삭제되고 신청·처리 기록은 내부 DB에 남습니다.")

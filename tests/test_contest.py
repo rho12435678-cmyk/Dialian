@@ -20,6 +20,13 @@ class ContestRules(unittest.TestCase):
             change(self.s, 0, uid, "GFX 출품", field="gfx", thread=100+uid)
         change(self.s, 0, 1, "애니메이션 출품", field="animation", thread=103)
 
+    def test_modeling_is_scored_independently(self):
+        change(self.s, 0, 1, "모델링 출품", field="modeling", thread=104)
+        for entry in ("1", "3", "4"):
+            change(self.s, 5*DAY, 4, "투표", entry=entry)
+        self.assertEqual(len(self.s["votes"]), 3)
+        self.assertIn("🏆 **모델링** · 1표", results(self.s, NS(id=1), self.s["entries"]))
+
     def test_boundaries(self):
         self.assertEqual([phase(self.s, t) for t in (5*DAY-1, 5*DAY, WEEK-1, WEEK)],
                          ["open", "vote", "vote", "end"])

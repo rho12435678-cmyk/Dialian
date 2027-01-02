@@ -24,8 +24,10 @@ async def chat_tip(guild, store, day):
          "3초 영상 올리기", "pictures", FIELD_COLOURS["animation"]),
         ("💡 어디서 막혔나요?", "사용한 도구와 시도해 본 방법을 알려 주세요.",
          "질문 남기기", "questions", 0x5865F2),
-        ("📩 GFX · 애니메이션 의뢰", "원하는 장면과 마감일을 준비해 주세요.",
+        ("📩 GFX · 애니메이션 · 모델링 의뢰", "원하는 작업과 마감일을 준비해 주세요.",
          "비공개 상담 시작", "commission_panel", 0xF39C12),
+        ("🧊 모델링 · 형태 피드백", "“이 소품을 멀리서 봐도 형태가 잘 보이나요?”",
+         "모델 스크린샷 올리기", "pictures", FIELD_COLOURS["modeling"]),
     )
     index = (day - CHAT_START).days // CHAT_INTERVAL
     title, prompt, action, key, colour = prompts[index % len(prompts)]

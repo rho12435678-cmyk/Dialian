@@ -93,7 +93,7 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
             tags = edit.call_args.kwargs["available_tags"]
         self.assertIn("개편 완료", report)
         self.assertEqual([(t.name, t.id, t.moderated) for t in tags],
-                         [("보관·스크립팅", self.legacy.id, True), ("GFX", 0, False), ("애니메이션", 0, False)])
+                         [("보관·스크립팅", self.legacy.id, True), ("GFX", 0, False), ("애니메이션", 0, False), ("모델링", 0, False)])
         self.assertEqual(self.legacy.name, "스크립팅")
         self.assertEqual(q.name, "배움과질문-learning")
         self.assertIn("<#123>", q.topic)
@@ -154,9 +154,9 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         self.guild.edit.assert_awaited_once()
         self.assertEqual(self.channels["support_panel"].messages, [])
 
-    async def test_new_intake_has_only_two_fields_and_rejects_stale_forms(self):
+    async def test_new_intake_has_three_fields_and_rejects_stale_forms(self):
         for menu in (FieldSelect(), CommissionFieldSelect()):
-            self.assertEqual([item.value for item in menu.options], ["gfx", "animation"])
+            self.assertEqual([item.value for item in menu.options], ["gfx", "animation", "modeling"])
         for field in RETIRED_FIELDS:
             with self.assertRaises(UserError):
                 validate_commission({"_field": field})

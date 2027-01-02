@@ -29,6 +29,7 @@ from ddh.commissions import account_actor, assign, install, progress, remove_acc
 from ddh.reviews import configure_reviews, recover_reviews, request_review_by_command
 from ddh.review_views import ReviewReceiptView, ReviewRequestView, open_review
 from ddh.focus import reform
+from ddh.modeling import KEY as MODELING_KEY, modeling_status, upgrade_modeling
 from ddh.requester import requester_command, upgrade_requester_buttons
 from ddh.directory import command_directory, split_commands
 
@@ -238,7 +239,7 @@ class DDHCommands(app_commands.Group):
     @app_commands.describe(action="원하는 기능", number="투표·취소할 작품 번호", page="작품 목록 페이지")
     @app_commands.guild_only()
     async def contest(self, interaction: discord.Interaction,
-                      action: Literal["목록", "GFX 출품", "애니메이션 출품", "출품 취소", "투표", "투표 취소"] = "목록",
+                      action: Literal["목록", "GFX 출품", "애니메이션 출품", "모델링 출품", "출품 취소", "투표", "투표 취소"] = "목록",
                       number: app_commands.Range[int, 1] = None, page: app_commands.Range[int, 1] = 1):
         await interaction.response.defer(ephemeral=True, thinking=True)
         await reply(interaction, await self.bot.contest.member(interaction, action, number, page))
@@ -328,6 +329,7 @@ class DDHCommands(app_commands.Group):
             failure = await self.bot.store.get(interaction.guild.id, "security:last_error")
         details = f"\n최근 보안 오류: {failure}" if failure else ""
         if interaction.user.id == interaction.guild.owner_id:
+            details += f"\n모델링 확장: {await modeling_status(interaction.guild, self.bot.store)}"
             details += f"\n실행 코드: {(self.bot.release_sha or '확인 불가')[:12]}"
         if interaction.user.id == interaction.guild.owner_id:
             verification_error = await self.bot.store.get(
@@ -450,6 +452,12 @@ class Dialian(discord.Client):
             return
         log.info("Dialian connected to DDH guild %s (owner-controlled configuration)", guild.id)
         if await self.store.get(guild.id, "setup_complete", False):
+            try:
+                await upgrade_modeling(self, guild)
+            except Exception as exc:
+                log.exception("DDH modeling upgrade pending")
+                reason = str(exc) if isinstance(exc, UserError) else "권한·연결 확인 후 재시작 필요"
+                await self.store.set(guild.id, MODELING_KEY + ":error", reason)
             try:
                 await self.invite_event.tick(guild)
             except Exception:

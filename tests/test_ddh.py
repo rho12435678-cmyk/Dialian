@@ -810,6 +810,14 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UserError):
             await self.bot.tickets.create(self.guild, self.visitor, "developer", self.payload())
 
+    async def test_animator_can_also_be_approved_for_modeling(self):
+        fields = {**self.payload(), "_fields": ["animation", "modeling"]}
+        channel = await self.bot.tickets.create(self.guild, self.member, "developer", fields)
+        await self.bot.tickets.review(self.guild, channel, self.staff, True, "겸업")
+        for key in ("developer", "field:modeling", "field:animation"):
+            self.assertIn(self.roles[key], self.member.roles)
+        self.assertNotIn(self.roles["field:gfx"], self.member.roles)
+
     async def test_approve_grants_only_selected_fields_and_is_single_use(self):
         channel = await self.bot.tickets.create(self.guild, self.member, "developer", self.payload())
         with self.assertRaises(UserError):
@@ -1551,7 +1559,7 @@ class PureTests(unittest.TestCase):
         with self.assertRaises(UserError):
             validate_payload("developer", {"_fields": ["staff"], "Roblox 사용자명·프로필": "x",
                                            "포트폴리오 링크": "https://example.com", "경력·도구·본인 담당 부분": "x"})
-        self.assertEqual(set(FIELDS), {"gfx", "animation"})
+        self.assertEqual(set(FIELDS), {"gfx", "animation", "modeling"})
 
     def test_config_fails_closed_without_new_guild(self):
         with patch.dict(os.environ, {"TOKEN": "test"}, clear=True), patch("config.load_dotenv"):

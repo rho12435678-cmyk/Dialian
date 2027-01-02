@@ -256,7 +256,7 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('123456', str([m.embeds[0].to_dict() for m in channel.messages]))
 
     async def test_forms_cover_active_fields_and_validate_tampering(self):
-        self.assertEqual(set(FIELDS), {'gfx', 'animation'})
+        self.assertEqual(set(FIELDS), {'gfx', 'animation', 'modeling'})
         labels = set()
         for field in FIELDS:
             form = CommissionModal(self.bot, field)
@@ -265,7 +265,7 @@ class CommissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(len(item.label) <= 45 for item in form.children))
             labels.add(form.children[1].label)
             validate_commission(self.payload(field))
-        self.assertEqual(len(labels), 2)
+        self.assertEqual(len(labels), len(FIELDS))
         for payload in ({'_field': 'unknown'}, {'_field': 'gfx'}, {**self.payload(), 'extra': 'x'}):
             with self.assertRaises(UserError):
                 validate_commission(payload)

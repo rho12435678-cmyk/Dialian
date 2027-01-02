@@ -14,6 +14,9 @@ from ddh.bot import DDHCommands, Dialian
 from ddh.commission_views import CommissionActions, CommissionDeveloperSelect, open_transfer
 from ddh.commissions import assign, form_labels, progress, quote, save_account, transfer_snapshot
 from ddh.content import GUIDE_INTRO, START_HERE, publish_guide
+from ddh.modeling import KEY as MODELING_KEY, ROLE, FORMER_TOPICS, upgrade_modeling
+from ddh.blueprint import STUDIO_KEY, TWO_FIELD_DESCRIPTION
+from ddh.commissions import available_developers
 from ddh.participation import report
 from ddh.server import UserError, provision, roles_for
 from ddh.studio import BUTTON, StudioConfirm, apply_studio, inspect_studio, show_studio, welcome, WelcomeConfirm
@@ -67,6 +70,78 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         return await self.b.tickets.create(self.g, self.customer, "commission", {
             "_developer": self.a.id if field == "gfx" else self.anim.id, "_field": field,
             **{label: "brief" for label in form_labels(field)}})
+
+    async def before_expansion(self):
+        await self.b.store.set(self.g.id, STUDIO_KEY, True)
+        await self.b.store.set(self.g.id, MODELING_KEY, False)
+        self.g.description = TWO_FIELD_DESCRIPTION
+
+    async def test_restore_modeling_without_reposting_or_resetting_manual_edits(self):
+        await self.before_expansion()
+        g, b = self.g, self.b
+        role = self.r["field:modeling"]
+        role.name = "보관・모델러・Modeler"
+        forum = g.get_channel(self.state["channel:portfolio"])
+        old = discord.ForumTag(name="보관·모델링", moderated=True)
+        old.id = 871
+        forum._available_tags = {old.id: old}
+        self.guide.embeds[0].description = "Roblox **GFX · 애니메이션**을 함께 배워요."
+        self.chat.topic = "운영자가 쓴 소개"
+        forum.topic = FORMER_TOPICS["portfolio"] + "\n이전 대화 기록: <#123>"
+        policy = {c.id: c.overwrites for c in g.channels}
+        with patch.object(forum, "edit", wraps=forum.edit) as edit:
+            await upgrade_modeling(b, g)
+            tags = edit.await_args.kwargs["available_tags"]
+            self.assertEqual([(t.id, t.name, t.moderated) for t in tags], [(871, "모델링", False)])
+            self.assertIn("모델링", forum.topic)
+            self.assertIn("<#123>", forum.topic)
+            self.assertEqual(self.guide.embeds[0].description, GUIDE_INTRO)
+            self.assertEqual(role.name, "모델러・Modeler")
+            self.assertEqual(self.chat.topic, "운영자가 쓴 소개")
+            self.assertEqual(await b.store.get(g.id, ROLE), role.id)
+            role.name = "직접 편집"
+            await upgrade_modeling(b, g)
+            self.assertEqual(role.name, "직접 편집")
+            edit.assert_awaited_once()
+        self.assertEqual(policy, {c.id: c.overwrites for c in g.channels})
+        self.assertFalse(g.get_channel(self.state["channel:announcements"]).messages)
+        self.assertFalse(g.get_channel(self.state["channel:updates"]).messages)
+
+    async def test_modeler_creation_and_dual_commission_selection(self):
+        await self.before_expansion()
+        g, b = self.g, self.b
+        g.roles.remove(self.r["field:modeling"])
+        await b.store.set(g.id, ROLE, None)
+        await b.store.set(g.id, ICONS_KEY, True)
+        with patch.object(b, "get_guild", return_value=g):
+            await b.on_ready()
+            await b.on_ready()
+        self.assertTrue(await b.store.get(g.id, MODELING_KEY))
+        model = (await roles_for(g, b.store))["field:modeling"]
+        self.assertEqual([r for r in g.roles if r.name == "모델러・Modeler"], [model])
+        self.assertFalse(model.permissions.value)
+        self.assertNotIn(model, self.anim.roles)
+        await self.anim.add_roles(model)
+        for field in ("animation", "modeling"):
+            self.assertEqual(await available_developers(b, g, field, requester_id=self.customer.id), [self.anim])
+        channel = await self.ticket("modeling")
+        self.assertTrue(channel.name.startswith("🧊・modeling-"))
+        self.assertTrue(channel.permissions_for(self.anim).view_channel)
+        self.assertFalse(channel.permissions_for(self.a).view_channel)
+
+    async def test_ambiguous_or_privileged_modeler_never_authorizes_new_work(self):
+        await self.before_expansion()
+        g, b = self.g, self.b
+        dup = g.make_role("모델러")
+        with self.assertRaises(UserError):
+            await upgrade_modeling(b, g)
+        g.roles.remove(dup)
+        await self.r["field:modeling"].edit(permissions=discord.Permissions(administrator=True))
+        with self.assertRaises(UserError):
+            await upgrade_modeling(b, g)
+        with self.assertRaises(UserError):
+            await available_developers(b, g, "modeling", requester_id=43)
+        self.assertIn(self.a, await available_developers(b, g, "gfx", requester_id=43))
 
     async def test_owner_can_update_just_the_guide_without_touching_another_bot_message(self):
         g, b = self.g, self.b
@@ -143,12 +218,14 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def test_busy_changed_privileged_or_mislinked_roles_retained(self):
         g = self.g
         await self.b.store.reserve(g.id, self.customer.id, "commission", {"_field": "ui"})
-        self.old["modeling"].name = "운영자가 재사용"
         await self.old["vfx"].edit(permissions=discord.Permissions(manage_channels=True))
         await self.b.store.set(g.id, "role:field:scripting", self.r["field:gfx"].id)
         await self.chat.set_permissions(self.old["building"], overwrite=discord.PermissionOverwrite(send_messages=True))
         plan = await self.preview()
         self.assertEqual(list(plan.remove), [self.old["clothing"].id])
+        self.old["clothing"].name = "운영자가 재사용"
+        self.assertFalse((await self.preview()).remove)
+        self.old["clothing"].name = "보관・" + ORIGINAL_FIELD_ROLES["clothing"]
         await self.a.add_roles(self.old["clothing"])
         with self.assertRaises(UserError):
             await apply_studio(self.b, g, g.owner_id, plan)

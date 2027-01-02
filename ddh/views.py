@@ -94,7 +94,7 @@ class RulesView(GuardedView):
         links = []
         keys = ("general", "questions", "commission_panel")
         if await self.bot.store.get(interaction.guild.id, ICONS_KEY):
-            message += ("\nDDH는 Roblox GFX와 애니메이션만 함께 배우고 의뢰하는 공간이에요. "
+            message += ("\nDDH는 Roblox GFX·애니메이션·모델링을 함께 배우고 의뢰하는 공간이에요. "
                         "작업 중인 이미지나 짧은 영상을 올리고 궁금한 점 한 가지를 물어보세요.\n")
             keys = ("general", "questions", "pictures", "commission_panel")
         for key in keys:

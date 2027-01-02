@@ -16,6 +16,9 @@ THEMES = ("비 오는 퇴근길", "첫 비행", "옥상에서 본 노을", "마�
           "네온 골목", "눈 내리는 아침")
 
 
+SUBMISSIONS = {f"{label} 출품": field for field, label in FIELDS.items()}
+
+
 def running(state):
     # A legacy 2.2.1 auto-open is not proof of an owner command.
     return state.get("active") and state.get("owner_started") is True
@@ -42,7 +45,7 @@ def link(guild, item, label):
 def change(state, now, uid, action, *, field=None, thread=None, entry=None):
     stage = phase(state, now)
     items = state["entries"]
-    if action in ("GFX 출품", "애니메이션 출품", "출품 취소"):
+    if action in SUBMISSIONS or action == "출품 취소":
         if stage != "open":
             raise UserError("출품 기간이 끝났어요.")
         if action == "출품 취소":
@@ -160,7 +163,7 @@ class Contest:
             if action == "목록":
                 return listing(state, g, int(time.time()), page)
             thread = interaction.channel
-            field = {"GFX 출품": "gfx", "애니메이션 출품": "animation"}.get(action)
+            field = SUBMISSIONS.get(action)
             if field:
                 if (not isinstance(thread, discord.Thread) or thread.parent_id != forum.id
                         or thread.owner_id != user.id or thread.locked or thread.is_private()
@@ -190,7 +193,7 @@ class Contest:
         title = heading(state)
         if stage == "open":
             lines = [f"**{title}**", f"{forum.mention}에 주제에 맞는 내 작품을 올리고 글 안에서",
-                     "`/ddh contest` → GFX 출품 또는 애니메이션 출품",
+                     "`/ddh contest` → GFX 출품 / 애니메이션 출품 / 모델링 출품",
                      f"분야별 1인 1작품 · 접수 마감 <t:{start+5*DAY}:f>", "이후 이틀간 멤버 투표로 분야별 수상작을 뽑아요."]
             title = "🎨 DDH 주간 콘테스트  ·  참가 모집"
         elif stage == "vote":

@@ -3,8 +3,9 @@ from dataclasses import dataclass
 
 import discord
 
+MODELING_KEY = "owner:studio:modeling:v1"
 STUDIO_KEY = "owner:gfx-animation:v2"
-FIELD_COLOURS = {"gfx": 0x42C6DB, "animation": 0xA98BFF}
+FIELD_COLOURS = {"gfx": 0x42C6DB, "animation": 0xA98BFF, "modeling": 0xF4AE42}
 STUDIO_CATEGORIES = {
     "community": ("💬 커뮤니티・Chat", "🎬 작업실・Studio"),
     "jobs": ("💼 거래・Market", "🤝 협업・Collab"),
@@ -15,9 +16,13 @@ LEGACY_DESCRIPTION = (
     "DDH는 Roblox GFX와 애니메이션을 함께 배우는 커뮤니티입니다. "
     "작품을 공유하고 피드백을 나누세요. 포트폴리오에서 원하는 작가를 찾아 비공개로 제작을 의뢰할 수 있습니다."
 )
-DESCRIPTION = (
+TWO_FIELD_DESCRIPTION = (
     "DDH는 Roblox GFX와 애니메이션 두 분야에 집중합니다. 조명과 구도부터 포즈와 타이밍까지 함께 배우고, "
     "막힌 부분을 질문하고, 서로의 연습작에 피드백을 남겨요. 작품 의뢰도 GFX와 애니메이션만 받습니다."
+)
+DESCRIPTION = (
+    "DDH는 Roblox GFX·애니메이션·모델링을 함께 배우는 커뮤니티입니다. "
+    "작품을 공유하고 피드백을 나누거나, 포트폴리오에서 작가를 골라 비공개로 제작을 의뢰하세요."
 )
 ICONS_KEY = "owner:studio:icons"
 CHANNEL_ICONS = {
@@ -28,11 +33,11 @@ CHANNEL_ICONS = {
     "staff_chat": "🔑", "audit": "🗂️", "security_log": "🛡️",
     "verification": "✅", "commission_reviews": "⭐", "invite_board": "🏆",
 }
-FIELDS = {"gfx": "GFX", "animation": "애니메이션"}
+FIELDS = {"gfx": "GFX", "animation": "애니메이션", "modeling": "모델링"}
 # Historical tickets and reviews keep their original field IDs.
 RETIRED_FIELDS = {
     "ui": "UI", "clothing": "복장", "scripting": "스크립터",
-    "vfx": "VFX", "building": "빌더", "modeling": "모델러",
+    "vfx": "VFX", "building": "빌더",
 }
 ALL_FIELDS = {**FIELDS, **RETIRED_FIELDS}
 KINDS = {"partner": "파트너 문의", "feedback": "서버 피드백", "developer": "개발자 신청", "commission": "작품 제작 의뢰"}
@@ -50,7 +55,7 @@ ORIGINAL_FIELD_ROLES = {
     "modeling": "모델러・Modeler",
     "animation": "애니메이터・Animator",
 }
-FIELD_ROLE_NAMES = {"gfx": "GFX・Designer", "animation": "애니메이션・Animator"}
+FIELD_ROLE_NAMES = {"gfx": "GFX・Designer", "animation": "애니메이션・Animator", "modeling": "모델러・Modeler"}
 ROLES = {
     "staff": ("운영자", 0xE67E22),
     "admin": ("관리자・Admin", 0xD35400),
@@ -116,32 +121,32 @@ CHANNELS = (
             aliases=("시작·규칙", "welcome-and-rules")),
     Channel("guide", "가이드-guide", "info", "readonly",
             aliases=("가이드", "이용안내", "guide"),
-            topic="Roblox GFX · 애니메이션 시작 가이드 | 학습 · 작품 공유 · 작가 신청 · 의뢰", news=True),
+            topic="Roblox GFX · 애니메이션 · 모델링 시작 가이드 | 학습 · 작품 공유 · 작가 신청 · 의뢰", news=True),
 
     # Announcement channels with permanent bot buttons, no regular user posts.
     Channel("support_panel", "문의-support", "support", "readonly",
-            aliases=("문의·신청",), topic="GFX 디자이너 · 애니메이터 신청 | 파트너 · 피드백 · 신고", news=True),
+            aliases=("문의·신청",), topic="GFX 디자이너 · 애니메이터 · 모델러 신청 | 파트너 · 피드백 · 신고", news=True),
     Channel("commission_panel", "의뢰안내-commission", "commissions", "readonly",
-            topic="GFX · 애니메이션 의뢰 | 포트폴리오 확인 → 작가 선택 → 비공개 상담"),
+            topic="GFX · 애니메이션 · 모델링 의뢰 | 포트폴리오 확인 → 작가 선택 → 비공개 상담"),
     Channel("partners", "파트너-partners", "support", "readonly",
             aliases=("파트너-소개",), news=True),
 
     Channel("general", "채팅-chat", "community",
-            aliases=("자유채팅", "general"), topic="Roblox GFX · 애니메이션 작업 이야기와 질문을 편하게 나누세요."),
+            aliases=("자유채팅", "general"), topic="Roblox GFX · 애니메이션 · 모델링 작업 이야기와 질문을 편하게 나누세요."),
     Channel("pictures", "작품공유-showcase", "community", forum=True,
-            aliases=("사진-pics", "작품공유", "작품-공유"), topic="GFX 렌더와 애니메이션 영상을 공유하세요. 제작 과정과 피드백을 원하는 부분을 적어 주세요."),
+            aliases=("사진-pics", "작품공유", "작품-공유"), topic="GFX 렌더, 애니메이션 영상, 3D 모델을 공유하세요. 제작 과정과 피드백을 원하는 부분을 적어 주세요."),
     Channel("questions", "배움과질문-learning", "community", forum=True,
             aliases=("개발질문", "질문-help", "질문-question"),
-            topic="GFX 조명·구도·렌더링, 애니메이션 리깅·포즈·타이밍을 함께 배워요. 사용 도구와 시도한 방법을 알려 주세요. 개인정보는 가려 주세요."),
+            topic="GFX 조명·구도·렌더링, 애니메이션 리깅·포즈·타이밍, 모델링 토폴로지·UV·텍스처를 함께 배워요. 사용 도구와 시도한 방법을 알려 주세요. 개인정보는 가려 주세요."),
     Channel("ideas", "아이디어-ideas", "community", forum=True,
-            topic="GFX 장면과 애니메이션 연출 아이디어 · 함께 해 볼 작업을 제안해 주세요."),
+            topic="GFX 장면, 애니메이션 연출, 모델링 소품 아이디어 · 함께 해 볼 작업을 제안해 주세요."),
 
     Channel("hiring", "구인-hiring", "jobs", forum=True,
             aliases=("구인",),
-            topic="GFX 디자이너 · 애니메이터 구인 | 프로젝트 / 역할 / 예산·보상 / 기간 / 연락 방법"),
+            topic="GFX 디자이너 · 애니메이터 · 모델러 구인 | 프로젝트 / 역할 / 예산·보상 / 기간 / 연락 방법"),
     Channel("portfolio", "포트폴리오-portfolio", "creators", "developer", forum=True,
             aliases=("포트폴리오",),
-            topic="GFX · 애니메이션 포트폴리오 | 승인된 개발자는 분야 태그, 본인 작품, 의뢰 가능 여부와 연락 방법을 올려 주세요. 멤버는 댓글로 문의할 수 있습니다."),
+            topic="GFX · 애니메이션 · 모델링 포트폴리오 | 승인된 개발자는 분야 태그, 본인 작품, 의뢰 가능 여부와 연락 방법을 올려 주세요. 멤버는 댓글로 문의할 수 있습니다."),
 
     Channel("lounge", "라운지-voice", "voice", voice=True, aliases=("라운지", "Lounge")),
     Channel("workroom", "작업-work", "voice", voice=True, aliases=("공동작업실",)),

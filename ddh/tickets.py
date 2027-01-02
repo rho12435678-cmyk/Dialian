@@ -52,7 +52,7 @@ def validate_payload(kind, fields):
 
 def ticket_icon(ticket):
     if ticket["kind"] == "commission":
-        return {"gfx": "🎨", "animation": "🎞️"}.get(json.loads(ticket["fields"])["_field"], "📩")
+        return {"gfx": "🎨", "animation": "🎞️", "modeling": "🧊"}.get(json.loads(ticket["fields"])["_field"], "📩")
     return {"feedback": "💬", "partner": "🤝", "developer": "📝"}.get(ticket["kind"], "🎫")
 
 
@@ -222,7 +222,7 @@ class Tickets:
                 if ticket["kind"] == "developer" and ticket["decision"] == "pending":
                     selected = json.loads(ticket["fields"])["_fields"]
                     if any(key not in FIELDS for key in selected):
-                        raise UserError("이전 분야가 포함된 신청입니다. 기존 기록을 확인하고 GFX·애니메이션으로 다시 신청해 주세요.")
+                        raise UserError("이전 분야가 포함된 신청입니다. 기존 기록을 확인하고 GFX·애니메이션·모델링으로 다시 신청해 주세요.")
                 if ticket["decision"] == "pending":
                     # Journal intent before any role grant. A partial grant cannot
                     # subsequently be marked rejected while leaving roles behind.

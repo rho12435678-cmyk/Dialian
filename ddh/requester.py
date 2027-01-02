@@ -31,7 +31,7 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
         raise UserError("운영진만 의뢰 신청자를 교체할 수 있습니다.")
     ticket = await bot.tickets.current(guild, channel_id, requester_change=True)
     if ticket["kind"] != "commission" or json.loads(ticket["fields"]).get("_field") not in FIELDS:
-        raise UserError("GFX·애니메이션 의뢰에서만 신청자를 변경할 수 있습니다.")
+        raise UserError("GFX·애니메이션·모델링 의뢰에서만 신청자를 변경할 수 있습니다.")
     row = await bot.store.commission_review(guild.id, ticket["id"])
     if row and (row["rating"] is not None or row["submitted_at"] or row["published_at"]):
         raise UserError("이미 후기가 제출되어 신청자를 변경할 수 없습니다.")
@@ -41,7 +41,7 @@ async def context(bot, guild, channel_id, actor_id, target_id=None):
         if not ticket.get("assigned_id"):
             raise UserError("납품한 담당 작가 기록을 먼저 확인해 주세요.")
     elif not supported(ticket):
-        raise UserError("진행 중인 GFX·애니메이션 의뢰에서만 신청자를 변경할 수 있습니다.")
+        raise UserError("진행 중인 GFX·애니메이션·모델링 의뢰에서만 신청자를 변경할 수 있습니다.")
     pending = await bot.store.get(guild.id, PREFIX + str(ticket["id"]))
     if pending and target_id is not None and pending["target"] != target_id:
         raise UserError(f"중단된 교체가 있습니다. 같은 대상 <@{pending['target']}>으로 다시 시도해 주세요.")

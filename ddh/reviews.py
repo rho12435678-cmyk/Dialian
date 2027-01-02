@@ -21,7 +21,7 @@ def supports_review(ticket):
 
 def require_active_field(ticket):
     if not supports_review(ticket):
-        raise UserError("새 후기는 GFX와 애니메이션 의뢰에만 등록할 수 있습니다. 이전 후기와 의뢰 기록은 보존됩니다.")
+        raise UserError("새 후기는 GFX·애니메이션·모델링 의뢰에만 등록할 수 있습니다. 이전 후기와 의뢰 기록은 보존됩니다.")
 
 
 async def review_channel(bot, guild, channel_id=None):
@@ -78,7 +78,7 @@ async def configure_reviews(bot, guild, *, category=None):
         raise UserError('커미션 카테고리의 채널 공간이 부족합니다.')
     if channel is None:
         channel = await guild.create_text_channel('후기-reviews', category=category,
-            overwrites=category.overwrites, topic='Roblox GFX · 애니메이션 | 납품 후 신청자가 작성한 별점과 후기',
+            overwrites=category.overwrites, topic='Roblox GFX · 애니메이션 · 모델링 | 납품 후 신청자가 작성한 별점과 후기',
             reason='DDH 소유자 요청: 커미션 후기 채널 추가')
     # Only this feature's channel is synced. Existing categories, tickets,
     # roles, other channels and the commission hub are never edited here.
@@ -207,7 +207,7 @@ async def request_review(bot, guild, channel, ticket):
 def public_review(guild, row, *, avatar_url=None):
     """Render only the public rating, feedback and participants. Never read ticket files."""
     field, rating = row['field'], row['rating']
-    icon = '🎨' if field == 'gfx' else '🎬'
+    icon = {"gfx": "🎨", "animation": "🎬", "modeling": "🧊"}[field]
     stars = '⭐' * rating + '☆' * (5 - rating)
     body = discord.utils.escape_mentions(discord.utils.escape_markdown(
         (row['body'] or '').strip(), ignore_links=False))
