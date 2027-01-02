@@ -8,6 +8,7 @@ from ddh.blueprint import (CHANNELS, DESCRIPTION, LEGACY_DESCRIPTION, MODELING_K
 from ddh.channels import fetch_supported_channels
 from ddh.content import GUIDE_INTRO
 from ddh.focus import PANELS, modeling_tags
+from ddh.store import utcnow
 from ddh.server import UserError, normalize_name, require_guild, unsafe_permissions, unsafe_role_permissions
 
 KEY = MODELING_KEY
@@ -49,6 +50,8 @@ async def link_modeler(guild, store, state, channels):
         raise UserError("Dialian 역할 관리 권한 필요")
     if matches:
         role = matches[0]
+        if role.id != state.get(ROLE) and normalize_name(role.name) not in (name, archived):
+            raise UserError("기존 역할 확인 필요 · 담당자 전용 역할이면 모델러・Modeler로 변경 후 재시작")
         if (role.is_default() or role.managed or role >= guild.me.top_role or unsafe_role_permissions(role)
                 or normalize_name(role.name) not in names
                 or any(k.startswith("role:") and k != ROLE and v == role.id for k, v in state.items())):
@@ -100,12 +103,17 @@ async def upgrade_modeling(bot, guild):
                 raise UserError(f"{k} 채널 연결 ID 중복")
         if not state.get(KEY + ":role"):
             await link_modeler(guild, bot.store, state, channels)
-            await bot.store.set(guild.id, KEY + ":role", True)
+            await bot.store.set(guild.id, KEY + ":role", utcnow())
+        pending = []
         if not state.get(KEY + ":intro"):
             live = await bot.fetch_guild(guild.id)
             if live.description in (LEGACY_DESCRIPTION, TWO_FIELD_DESCRIPTION):
-                await guild.edit(description=DESCRIPTION, reason=REASON)
-            await bot.store.set(guild.id, KEY + ":intro", True)
+                try:
+                    await guild.edit(description=DESCRIPTION, reason=REASON)
+                except discord.HTTPException:
+                    pending.append("서버 소개 변경 권한")
+            if not pending:
+                await bot.store.set(guild.id, KEY + ":intro", True)
         for key in dict.fromkeys([*FORMER_TOPICS, *PANELS]):
             marker = KEY + ":channel:" + key
             channel = channels.get(state.get("channel:" + key))
@@ -119,15 +127,22 @@ async def upgrade_modeling(bot, guild):
                 try:
                     tags = modeling_tags(channel)
                 except UserError as exc:
-                    raise UserError(f"{key} · {exc}") from exc
+                    pending.append(f"{key} · {exc}")
+                    continue
                 if tags:
                     params["available_tags"] = tags
-            if params:
-                await channel.edit(**params, reason=REASON)
-            if key in PANELS:
-                panel = PANELS[key]
-                await patch_panel(guild, channel, panel, state.get("message:" + panel))
+            try:
+                if params:
+                    await channel.edit(**params, reason=REASON)
+                if key in PANELS:
+                    panel = PANELS[key]
+                    await patch_panel(guild, channel, panel, state.get("message:" + panel))
+            except discord.HTTPException:
+                pending.append(f"{key} 채널·안내 권한")
+                continue
             await bot.store.set(guild.id, marker, True)
+        if pending:
+            raise UserError("일부 미적용 · " + " / ".join(pending))
         await bot.store.set(guild.id, KEY, True)
 
 

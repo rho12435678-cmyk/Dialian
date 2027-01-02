@@ -129,6 +129,34 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(channel.permissions_for(self.anim).view_channel)
         self.assertFalse(channel.permissions_for(self.a).view_channel)
 
+    async def test_full_forum_preserved_and_retry_only_updates_unfinished_work(self):
+        await self.before_expansion()
+        g, b = self.g, self.b
+        forum = g.get_channel(self.state["channel:questions"])
+        forum._available_tags = {i: discord.ForumTag(name=str(i)) for i in range(20)}
+        self.chat.topic = FORMER_TOPICS["general"]
+        with self.assertRaisesRegex(UserError, "태그 공간 부족"):
+            await upgrade_modeling(b, g)
+        self.assertEqual(len(forum.available_tags), 20)
+        self.assertIn("모델링", self.chat.topic)
+        self.chat.topic = FORMER_TOPICS["general"]
+        forum._available_tags.pop(19)
+        with patch.object(forum, "edit", wraps=forum.edit) as edit:
+            await upgrade_modeling(b, g)
+            self.assertEqual(edit.await_args.kwargs["available_tags"][-1].name, "모델링")
+        self.assertEqual(self.chat.topic, FORMER_TOPICS["general"])
+
+    async def test_old_modeling_reviews_do_not_republish_on_activation(self):
+        await self.before_expansion()
+        g, b = self.g, self.b
+        ticket = await b.store.reserve(g.id, self.customer.id, "commission", {"_field": "modeling"},
+                                       assigned_id=self.anim.id)
+        await b.store.request_review(g.id, ticket)
+        await b.store.submit_review(g.id, ticket["id"], 4, "기존 후기", self.chat.id)
+        await upgrade_modeling(b, g)
+        self.assertEqual(await b.store.pending_reviews(g.id), [])
+        self.assertEqual((await b.store.commission_review(g.id, ticket["id"]))["body"], "기존 후기")
+
     async def test_ambiguous_or_privileged_modeler_never_authorizes_new_work(self):
         await self.before_expansion()
         g, b = self.g, self.b

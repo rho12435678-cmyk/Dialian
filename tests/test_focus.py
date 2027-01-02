@@ -166,8 +166,10 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         for key in RETIRED_FIELDS:
             self.guild.roles.remove(self.roles["field:" + key])
         await provision(self.guild, self.bot.store, self.bot.settings)
-        self.assertFalse(any(r.name in ORIGINAL_FIELD_ROLES.values() for r in self.guild.roles
-                             if r not in [self.roles["field:gfx"], self.roles["field:animation"]]))
+        retired = {ORIGINAL_FIELD_ROLES[key] for key in RETIRED_FIELDS}
+        self.assertFalse(any(r.name in retired for r in self.guild.roles))
+        self.assertEqual([r for r in self.guild.roles if r.name == ORIGINAL_FIELD_ROLES["modeling"]],
+                         [self.roles["field:modeling"]])
 
     async def test_old_commission_survives_without_a_new_review(self):
         b, g = self.bot, self.guild

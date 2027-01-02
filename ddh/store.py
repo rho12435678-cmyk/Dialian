@@ -7,7 +7,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from ddh.blueprint import FIELDS
+from ddh.blueprint import FIELDS, MODELING_KEY
 
 
 def utcnow():
@@ -273,14 +273,19 @@ class Store:
             await db.commit()
 
     async def pending_reviews(self, guild_id):
+        # Reactivating a field must not publish previously archived reviews.
+        since = await self.get(guild_id, MODELING_KEY + ":role")
+        if not since:
+            since = "" if await self.get(guild_id, MODELING_KEY) else None
         async with self.connect() as db:
             marks = ",".join("?" for _ in FIELDS)
             rows = await (await db.execute(f"""SELECT r.* FROM commission_reviews r JOIN tickets t
-                ON t.guild_id=r.guild_id AND t.id=r.ticket_id WHERE r.guild_id=? AND r.field IN ({marks}) AND (
+                ON t.guild_id=r.guild_id AND t.id=r.ticket_id WHERE r.guild_id=? AND r.field IN ({marks})
+                AND (r.field != 'modeling' OR COALESCE(r.submitted_at, r.requested_at) >= ?) AND (
                   (r.rating IS NOT NULL AND (r.published_at IS NULL OR r.receipt_at IS NULL)) OR
                   (r.rating IS NULL AND r.prompted_at IS NULL AND t.stage='delivered'
                    AND t.state IN ('open','closed') AND t.assigned_id=r.developer_id))
-                ORDER BY r.rating IS NULL, r.requested_at LIMIT 20""", (guild_id, *FIELDS))).fetchall()
+                ORDER BY r.rating IS NULL, r.requested_at LIMIT 20""", (guild_id, *FIELDS, since))).fetchall()
         return [dict(row) for row in rows]
 
     async def mark_review_receipt(self, guild_id, ticket_id):
