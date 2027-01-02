@@ -10,7 +10,7 @@ from ddh.blueprint import (CHANNELS, DESCRIPTION, FIELD_COLOURS, FIELD_ROLE_NAME
 from ddh.channels import fetch_supported_channels
 from ddh.commissions import eligible_developer
 from ddh.server import UserError, require_guild
-from ddh.updates import RELEASE_NOTICES_KEY, RELEASE_SENT_KEY, publish_release
+from ddh.updates import publish_release, release_status
 from ddh.views import reply
 
 KEY = STUDIO_KEY
@@ -283,7 +283,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
 
     lines = [f"**DDH · {'적용 결과' if apply else '미리보기'}**",
              *summary,
-             "Discord 인증 Medium · 계정 생성 5분 후 버튼 인증 · 적용 완료 시 멤버 역할 공지 1회",
+             "Discord 인증 Medium · 계정 생성 5분 후 버튼 인증 · 업데이트 공지는 소유자 설정에 따라 한 번 게시",
              "GFX · 애니메이션 · 모델링 신규 의뢰와 후기 | 기존 역할 보유자·권한·글·티켓 유지",
              "종료 분야의 기본 포럼 태그는 ID를 보존하고 ‘보관’으로 표시해 운영진만 붙일 수 있습니다."]
     if any(key == "description" for key, *_ in changes):
@@ -304,9 +304,6 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
             await bot.store.set(guild.id, f"{KEY}:{key}", True)
             lines.append("✓ " + label)
         if not blocked:
-            # A single durable owner request. Publication is gated on the final
-            # completion marker so a partially applied migration cannot ping.
-            await bot.store.set(guild.id, RELEASE_NOTICES_KEY, True)
             await bot.store.set(guild.id, KEY, True)
             lines.append("개편 완료 · 직접 바꾼 설정을 자동으로 복원하지 않습니다.")
     else:
@@ -322,7 +319,7 @@ async def plan_focus(bot, guild, actor_id, *, apply=False):
 @app_commands.command(name="분야개편", description="DDH 소유자 전용 · GFX·애니메이션·모델링 개편 미리보기 및 한 번 적용")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
-@app_commands.describe(apply="True면 서버 개편·인증 Medium 적용 후 멤버 역할 공지 1회")
+@app_commands.describe(apply="True면 서버 개편·인증 Medium 적용 · 기존 공지 설정 유지")
 async def reform(interaction: discord.Interaction, apply: bool = False):
     bot = interaction.client
     await interaction.response.defer(ephemeral=True, thinking=True)
@@ -335,7 +332,7 @@ async def reform(interaction: discord.Interaction, apply: bool = False):
             reason = str(exc) if isinstance(exc, UserError) else f"Discord HTTP {exc.status}"
             report += f"\n공지 대기 · {reason} · 전송을 재시도합니다."
         else:
-            sent = await bot.store.get(interaction.guild.id, RELEASE_SENT_KEY)
-            report += "\n멤버 공지 게시 완료 · 재전송하지 않습니다." if sent else "\n개편 공지 꺼짐"
+            state = await bot.store.settings(interaction.guild.id)
+            report += "\n업데이트 공지 · " + release_status(interaction.guild, state)
     for start in range(0, len(report), 1900):
         await reply(interaction, report[start:start + 1900])

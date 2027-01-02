@@ -1074,7 +1074,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await self.channel("announcements")).messages), 1)
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
-    async def test_release_default_pause_and_owner_switch_survive_restart(self):
+    async def test_explicit_pause_and_owner_switch_survive_restart(self):
         self.bot.release_sha = "1" * 40
         pending = {"revision": self.bot.release_sha, "nonce": "a" * 24}
         await self.bot.store.set(self.guild.id, "release:pending", pending)
@@ -1162,7 +1162,52 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await bot.store.get(g.id, KEY))["owner_started"])
         self.assertEqual(await bot.store.get(g.id, RELEASE_SENT_KEY), 123)
 
+    async def test_approved_showcase_edition_waits_and_never_reposts_old_news(self):
+        from ddh.blueprint import MODELING_KEY
+        from ddh.updates import release_status
+        b, g = self.bot, self.guild
+        channel = await self.channel("updates")
+        async with b.store.connect() as db:
+            await db.execute("DELETE FROM settings WHERE guild_id=? AND key=?", (g.id, RELEASE_NOTICES_KEY))
+            await db.commit()
+        await b.store.set(g.id, "release:2.0.0:sent", 1234)
+        await b.store.set(g.id, STUDIO_KEY, True)
+        self.assertFalse(await publish_release(b, g))
+        await install_showcase(b, g)
+        await b.store.set(g.id, MODELING_KEY, False)
+        self.assertFalse(await publish_release(b, g))
+        self.assertIn("모델링", release_status(g, await b.store.settings(g.id)))
+        await b.store.set(g.id, MODELING_KEY, True)
+        forum = await self.channel("model_showcase")
+        with patch.object(forum, "permissions_for", return_value=discord.Permissions.none()):
+            self.assertFalse(await publish_release(b, g))
+        self.assertEqual(channel.messages, [])
+        self.assertEqual(sum(await asyncio.gather(publish_release(b, g), publish_release(b, g))), 1)
+        self.assertEqual(len(channel.messages), 1)
+        message = channel.messages[0]
+        self.assertEqual(message.content, self.roles["member"].mention)
+        card = message.embeds[0]
+        self.assertNotIn("2.3", card.title)
+        self.assertIn("모델링", card.title)
+        self.assertIn("쇼케이스", card.title)
+        self.assertIn("v2.3.2", card.footer.text)
+        for index, key in enumerate(("commission_panel", "model_showcase", "support_panel")):
+            value = card.fields[index].value
+            self.assertIn((await self.channel(key)).mention, value)
+            self.assertLess(value.index("**이전**"), value.index("**변경**"))
+            self.assertLess(value.index("**변경**"), value.index("**이용 방법**"))
+        self.assertEqual(release_status(g, await b.store.settings(g.id)), "게시 완료")
+        self.assertEqual(await b.store.get(g.id, "release:2.0.0:sent"), 1234)
+        self.assertFalse(await publish_release(b, g))
+
+    async def test_unapproved_edition_does_not_auto_publish(self):
+        from ddh.updates import release_enabled
+        with patch("ddh.updates.APPROVED_EDITION", "previous"):
+            self.assertFalse(release_enabled({}))
+            self.assertTrue(release_enabled({RELEASE_NOTICES_KEY: True}))
+
     async def test_update_release_announces_once_per_edition_with_member_ping(self):
+        await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         self.bot.release_sha = '1' * 40
@@ -1179,6 +1224,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.bot.release_sha, str(channel.messages[0].embeds[0].to_dict()))
 
     async def test_release_recovers_without_duplicate_when_db_save_fails(self):
+        await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         real_set = self.bot.store.set
@@ -1194,6 +1240,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_retires_old_signup_panel_preserving_actual_release_posts(self):
+        await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")
@@ -1213,6 +1260,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_old_release_links_are_redacted_without_touching_other_notices(self):
+        await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")
@@ -1253,6 +1301,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_update_waits_for_ping_permission_without_changing_member_perms(self):
+        await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         channel = await self.channel("updates")

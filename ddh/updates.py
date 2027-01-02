@@ -12,17 +12,20 @@ from pathlib import Path
 
 import discord
 
-from ddh.blueprint import STUDIO_KEY
+from ddh.blueprint import MODELING_KEY, STUDIO_KEY
+from ddh.showcase import KEY as SHOWCASE_KEY, CHANNEL as SHOWCASE_CHANNEL
 from ddh.server import UserError, channel_for, require_guild, roles_for
 
 log = logging.getLogger(__name__)
 REPOSITORY = Path(__file__).resolve().parents[1]
 SHA = re.compile(r"[0-9a-f]{40}\Z")
-# Keep the original 2.0 announcement and deduplication key across maintenance releases.
-RELEASE_ID = "2.0.0"
+# Editorial editions are independent of commits and maintenance versions.
+RELEASE_ID = "2.3.2"
+RELEASE_TITLE = "🧊 모델링 커미션 도입 및 판매 쇼케이스 신설"
+# Dial requested this edition. Do not automatically authorize later editions.
+APPROVED_EDITION = "2.3.2"
 RELEASE_NOTICES_KEY = f"release:{RELEASE_ID}:enabled"
 RELEASE_SENT_KEY = f"release:{RELEASE_ID}:sent"
-# Every new edition needs a separate owner opt-in.
 RELEASE_ANNOUNCEMENTS_ALLOWED = True
 
 
@@ -47,52 +50,76 @@ def deployed_revision():
     return revision if SHA.fullmatch(revision) else None
 
 
+def release_enabled(state):
+    return release_announcements_allowed() and state.get(RELEASE_NOTICES_KEY, RELEASE_ID == APPROVED_EDITION)
+
+
+def release_status(guild, state):
+    """Check prerequisites without modifying roles, channels, or any prior release."""
+    if state.get(RELEASE_SENT_KEY):
+        return "게시 완료"
+    if not release_enabled(state):
+        return "꺼짐"
+    if not state.get("setup_complete") or not state.get(STUDIO_KEY):
+        return "서버 개편 대기"
+    if not state.get(MODELING_KEY) or not guild.get_role(state.get("role:field:modeling") or 0):
+        return "모델링 적용 대기"
+    if not state.get(SHOWCASE_KEY):
+        return "쇼케이스 적용 대기"
+    member = guild.get_role(state.get("role:member") or 0)
+    if not member or member.managed or member.is_default():
+        return "멤버 역할 확인 필요"
+    for key, kind, label in (
+        (SHOWCASE_CHANNEL, discord.ForumChannel, "모델 쇼케이스"),
+        ("channel:commission_panel", discord.TextChannel, "의뢰안내"),
+        ("channel:support_panel", discord.TextChannel, "문의·신청"),
+    ):
+        target = guild.get_channel(state.get(key) or 0)
+        if not isinstance(target, kind) or not target.permissions_for(member).view_channel:
+            return f"{label} 연결·열람 권한 확인 필요"
+    return "게시 대기"
+
+
+def add_change(card, heading, *, before, after, action):
+    """One mobile-friendly section per member-visible change."""
+    card.add_field(name=heading, inline=False,
+                   value=f"**이전**  {before}\n**변경**  {after}\n**이용 방법**  {action}")
+
+
 def release_embed(previous=None, revision=None, *, marker=None, links=None):
-    """This edition announces the completed studio transition only."""
+    """Use reviewed copy only. Keep technical version information in the footer."""
     def link(key, fallback):
         return (links or {}).get(key, fallback)
 
     card = discord.Embed(
-        title="DDH 2.0  ·  Roblox GFX와 애니메이션에 집중합니다",
-        description="안녕하세요, DDH 운영자 Dial입니다.\n\n"
-            "여러 개발 분야를 동시에 운영하려면 분야마다 담당자를 모집하고 작업을 관리해야 합니다. "
-            "지금은 두 분야에서 서로 배우고, 완성한 작품을 보여 주고, 의뢰까지 이어 갈 수 있도록 DDH의 방향을 바꿉니다.",
-        colour=0x7767E6, timestamp=datetime.now(timezone.utc),
+        title=RELEASE_TITLE,
+        description="DDH에서 이제 **GFX · 애니메이션 · 모델링** 세 분야를 다룹니다. "
+                    "원하는 모델을 새로 의뢰하거나, 개발자가 완성한 모델을 가격과 함께 둘러보세요.",
+        colour=0xF4AE42, timestamp=datetime.now(timezone.utc),
     )
-    sections = (
-        ("01  ┃  작업 이야기와 질문",
-         f"{link('general', '채팅')}에서 작업 중인 장면과 아이디어를 나눠 주세요. "
-         f"{link('questions', '배움과 질문')}에서는 GFX의 조명·카메라 구도·렌더링, 애니메이션의 리깅·포즈·타이밍을 함께 배웁니다. "
-         "사용한 도구와 막힌 부분을 이미지나 짧은 영상으로 보여 주시면 답하기 쉬워요."),
-        ("02  ┃  작품 공유와 포트폴리오",
-         f"연습작과 작업 과정은 {link('pictures', '작품 공유')}에 올리고 원하는 피드백을 적어 주세요. "
-         f"{link('portfolio', '포트폴리오')}에는 승인된 개발자가 대표작과 의뢰 가능 여부를 올립니다. 멤버는 댓글로 문의할 수 있어요."),
-        ("03  ┃  작가 신청과 협업",
-         f"{link('support_panel', '문의')}에서 **개발자 신청**을 누르고 GFX 또는 애니메이션을 선택하세요. "
-         "두 분야 모두 지원할 수 있습니다. 본인 작업과 맡은 부분을 함께 보내 주세요. "
-         f"협업 제안은 {link('hiring', '구인')}에 작업 범위·일정·보상을 적어 주세요."),
-        ("04  ┃  커미션 접수",
-         f"{link('commission_panel', '의뢰안내')}에서 **작품 의뢰 시작 → 분야 → 담당 작가 → 신청서** 순으로 진행합니다. "
-         "GFX는 장면·분위기·해상도를, 애니메이션은 동작·길이·리그를 알려 주세요. "
-         "가격과 납기, 수정 범위는 비공개 티켓에서 합의합니다."),
-        ("05  ┃  납품과 후기",
-         f"새 의뢰와 후기는 **GFX와 애니메이션**만 받습니다. 납품 후 신청자가 티켓의 후기 버튼이나 `/ddh review`로 "
-         f"별점 1~5점과 후기를 한 번 남기면 {link('commission_reviews', '후기 채널')}에 공개됩니다. 글은 생략해도 됩니다. "
-         "이전 분야의 진행 중인 의뢰는 원래 티켓에서 마무리할 수 있고, 이미 올라온 후기는 남습니다."),
-        ("06  ┃  더 간단해진 인증",
-         f"Discord 인증 수준을 **중간(Medium)**으로 맞췄습니다. Discord에서 요구하는 절차를 마친 뒤 "
-         f"{link('verification', '인증 채널')}에서 규칙에 동의하고 버튼을 한 번 눌러 주세요. "
-         "봇의 계정 생성 후 대기 기준은 5분입니다. 기존 멤버는 다시 인증할 필요가 없습니다."),
-        ("07  ┃  내 명령어 찾기",
-         "**`/명령어`**를 입력하면 역할에 맞는 명령어가 본인에게만 보입니다. "
-         "기존 `/의뢰도움`을 이 목록으로 통합했습니다. 의뢰와 후기는 `/ddh`에, 서버 설정은 `/운영`에 따로 모았습니다."),
-        ("08  ┃  그대로 이어지는 것",
-         "기존 역할 보유 내역, 작품과 대화, 초대 집계 기록은 유지합니다. "
-         "파트너 문의·서버 피드백·거래 및 도용 신고도 기존 문의 버튼으로 보내 주세요. "
-         "앞으로도 여러분의 작업을 기대하겠습니다. 감사합니다."),
+    add_change(
+        card, "📩  원하는 모델을 새로 의뢰하려면",
+        before="의뢰서에서 GFX와 애니메이션만 선택할 수 있었습니다.",
+        after="모델러를 직접 선택하고 용도, 스타일, 폴리곤 수, 파일 형식을 한 번에 전달할 수 있습니다.",
+        action=f"{link('commission_panel', '의뢰안내')} → **작품 의뢰 시작** → **모델링**",
     )
-    for name, value in sections:
-        card.add_field(name=name, value=value, inline=False)
+    add_change(
+        card, "🛍️  완성된 모델을 구매하려면",
+        before="판매 중인 모델과 가격을 한곳에서 비교할 전용 공간이 없었습니다.",
+        after="대표 이미지와 판매가를 함께 보고, 여러 명에게 판매하는 **비독점** 작품과 한 구매자에게만 판매하는 **독점** 작품을 구분할 수 있습니다.",
+        action=f"{link('model_showcase', '모델 쇼케이스')} → **판매중** 태그 → 작품 댓글로 문의",
+    )
+    add_change(
+        card, "🛠️  개발자로 활동하려면",
+        before="개발자 신청에 모델링 항목이 없어 모델러로 등록할 수 없었습니다.",
+        after="애니메이션과 모델링을 함께 신청하면 승인 후 두 분야 모두 의뢰를 받을 수 있습니다.",
+        action=f"{link('support_panel', '문의·신청')} → **개발자 신청** → 활동할 분야 모두 선택",
+    )
+    card.add_field(name="🏷️  판매 글 작성 안내", inline=False, value=(
+        "**DDH 승인 개발자**만 직접 만든 모델을 등록할 수 있습니다.\n"
+        "제목 예시  **로우폴리 차량 6종 세트 | 30,000원**\n"
+        "본문에는 구성과 사용 범위를 적고, 판매가 끝나면 **판매종료**로 바꿔 주세요."
+    ))
     card.set_footer(text=marker or f"Dial Dev Hub · Dialian v{RELEASE_ID}")
     return card
 
@@ -144,14 +171,9 @@ async def redact_legacy_release_links(bot, guild):
 async def publish_release(bot, guild):
     """Post this owner-authorized edition once, notifying only the verified member role."""
     require_guild(guild, bot.settings)
-    if not release_announcements_allowed() or not await bot.store.get(guild.id, 'setup_complete', False):
-        return False
-    if not await bot.store.get(guild.id, STUDIO_KEY, False):
-        return False
     async with bot.update_lock:
-        if not await bot.store.get(guild.id, RELEASE_NOTICES_KEY, False):
-            return False
-        if await bot.store.get(guild.id, RELEASE_SENT_KEY, False):
+        state = await bot.store.settings(guild.id)
+        if release_status(guild, state) != "게시 대기":
             return False
         channel = await channel_for(guild, bot.store, 'updates')
         if not isinstance(channel, discord.TextChannel):
@@ -178,11 +200,11 @@ async def publish_release(bot, guild):
         if not (member.mentionable or permissions.mention_everyone):
             raise UserError('업데이트 채널에서 Dialian에 멤버 역할 멘션 권한이 필요합니다.')
         links = {}
-        for key in ("general", "questions", "pictures", "portfolio", "support_panel", "hiring",
-                    "commission_panel", "commission_reviews", "verification"):
-            target = guild.get_channel(await bot.store.get(guild.id, "channel:" + key, 0))
-            if target and target.permissions_for(member).view_channel:
-                links[key] = target.mention
+        for key in ("model_showcase", "commission_panel", "support_panel"):
+            target = guild.get_channel(state["channel:" + key])
+            if not target or not target.permissions_for(member).view_channel:
+                return False
+            links[key] = target.mention
         message = await channel.send(content=member.mention,
             embed=release_embed(marker=marker, links=links),
             allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[member], replied_user=False))

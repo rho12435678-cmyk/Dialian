@@ -240,10 +240,18 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gfx.colour.value, FIELD_COLOURS["gfx"])
         self.assertEqual(animator.colour.value, 0x123456)
 
+    async def test_focus_preserves_owner_announcement_pause(self):
+        from ddh.updates import RELEASE_NOTICES_KEY
+        await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, False)
+        await self.run_focus()
+        self.assertIs(await self.bot.store.get(self.guild.id, RELEASE_NOTICES_KEY), False)
+
     async def test_owner_command_posts_full_notice_once_and_only_after_success(self):
         from ddh.focus import reform
+        from ddh.showcase import install_showcase
         from ddh.updates import RELEASE_NOTICES_KEY, publish_release
         b, g = self.bot, self.guild
+        await install_showcase(b, g)
         interaction = SimpleNamespace(client=b, guild=g, user=g.member(g.owner_id),
                                       response=SimpleNamespace(defer=AsyncMock()))
         await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
@@ -261,11 +269,12 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         message = updates.messages[0]
         self.assertEqual(message.content, self.roles["member"].mention)
         card = message.embeds[0]
-        self.assertEqual(len(card.fields), 8)
+        self.assertEqual(len(card.fields), 4)
         self.assertLess(len(card), 6000)
         self.assertTrue(all(not f.inline and len(f.value) <= 1024 for f in card.fields))
-        self.assertIn(self.channels["questions"].mention, card.fields[0].value)
-        self.assertIn("/명령어", str(card.to_dict()))
+        self.assertIn(self.channels["commission_panel"].mention, card.fields[0].value)
+        self.assertIn("독점", card.fields[1].value)
+        self.assertIn("판매종료", card.fields[3].value)
 
     async def test_queued_legacy_reviews_are_preserved_and_not_posted(self):
         from ddh.reviews import recover_reviews
