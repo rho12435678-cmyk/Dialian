@@ -16,6 +16,7 @@ from ddh.commission_views import AccountModal
 from ddh.reviews import configure_reviews, eligible_review, public_review, recover_reviews, send_once, submit_review
 from ddh.review_views import ReviewModal, ReviewRequestView
 from ddh.server import UserError, provision, roles_for
+from ddh.showcase import install_showcase
 from ddh.store import Store
 from fakes import Guild
 
@@ -372,6 +373,7 @@ class AccountReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('의뢰자', [r.name for r in self.customer.roles])
 
     async def test_delivery_failure_retries_after_restart_without_touching_permissions(self):
+        await install_showcase(self.bot, self.guild)
         reviews = await configure_reviews(self.bot, self.guild)
         channel = await self.delivered()
         failure = discord.HTTPException(SimpleNamespace(status=503, reason='Unavailable'), 'retry')
