@@ -78,7 +78,17 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
             await self.run_focus()
         g.edit.assert_not_awaited()
 
+    async def add_permalink(self):
+        b, g = self.bot, self.guild
+        from ddh.permalink import INVITE
+        b.fetch_invite = AsyncMock(return_value=SimpleNamespace(code=INVITE, guild=g))
+        await g.create_text_channel("🔗・영구링크-permalink", overwrites={
+            self.roles["member"]: discord.PermissionOverwrite(view_channel=True),
+            g.me: discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                             send_messages=True, mention_everyone=True)})
+
     async def test_preserve_manual_changes_permissions_links_components_and_ids(self):
+        await self.add_permalink()
         b, g = self.bot, self.guild
         gfx = self.roles["field:gfx"]
         gfx.name = "직접 만든 GFX 역할"
@@ -252,12 +262,7 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         from ddh.updates import RELEASE_NOTICES_KEY, publish_release
         b, g = self.bot, self.guild
         await install_showcase(b, g)
-        from ddh.permalink import INVITE
-        b.fetch_invite = AsyncMock(return_value=SimpleNamespace(code=INVITE, guild=g))
-        await g.create_text_channel("🔗・영구링크-permalink", overwrites={
-            self.roles["member"]: discord.PermissionOverwrite(view_channel=True),
-            g.me: discord.PermissionOverwrite(view_channel=True, read_message_history=True,
-                                             send_messages=True, mention_everyone=True)})
+        await self.add_permalink()
         interaction = SimpleNamespace(client=b, guild=g, user=g.member(g.owner_id),
                                       response=SimpleNamespace(defer=AsyncMock()))
         await b.store.set(g.id, RELEASE_NOTICES_KEY, True)

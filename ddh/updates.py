@@ -199,6 +199,10 @@ async def publish_release(bot, guild):
         state = await bot.store.settings(guild.id)
         if not release_enabled(state):
             return False
+        # The maintenance task can run before on_ready has retried a stale
+        # forum error. Only use the fallback after this process has checked.
+        if not state.get(SHOWCASE_KEY) and not bot.showcase_checked:
+            return False
         if state.get(RELEASE_SENT_KEY) and state.get(permalink.SENT):
             return False
         if release_status(guild, state, check_sent=False) != "게시 대기":

@@ -1345,6 +1345,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await b.store.set(g.id, STUDIO_KEY, True)
         await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
         await b.store.set(g.id, KEY + ":error", "역할 확인 필요")
+        self.assertFalse(await publish_release(b, g))
+        self.assertFalse(promo.messages)
+        with patch("ddh.bot.install_showcase", side_effect=UserError("역할 확인 필요")):
+            await b.prepare_showcase(g)
         save = b.store.set
 
         async def lose_ack(gid, key, value):
@@ -1450,7 +1454,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.bot.release_sha, str(channel.messages[0].embeds[0].to_dict()))
 
     async def test_release_recovers_without_duplicate_when_db_save_fails(self):
-        await self.add_permalink()
+        promo = await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1462,7 +1466,12 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.bot.store, 'set', side_effect=fail_record):
             with self.assertRaises(RuntimeError):
                 await publish_release(self.bot, self.guild)
+        self.assertFalse(promo.messages)
+        self.assertEqual(len((await self.channel('updates')).messages), 1)
+        # The update already exists. Only the missing introduction is sent.
+        self.assertTrue(await publish_release(self.bot, self.guild))
         self.assertFalse(await publish_release(self.bot, self.guild))
+        self.assertEqual(len(promo.messages), 1)
         self.assertEqual(len((await self.channel('updates')).messages), 1)
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)

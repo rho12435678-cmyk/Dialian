@@ -398,6 +398,7 @@ class Dialian(discord.Client):
         self.last_backup_day = None
         self.release_sha = deployed_revision()
         self.update_lock = asyncio.Lock()
+        self.showcase_checked = False
 
     async def setup_hook(self):
         if self.settings.database.exists():
@@ -464,6 +465,7 @@ class Dialian(discord.Client):
             return safeguards
 
     async def prepare_showcase(self, guild):
+        self.showcase_checked = False
         try:
             await install_showcase(self, guild)
         except Exception as exc:
@@ -475,6 +477,7 @@ class Dialian(discord.Client):
             else:
                 reason = f"{type(exc).__name__} · 서비스 로그 확인 필요"
             await self.store.set(guild.id, SHOWCASE_KEY + ":error", reason)
+        self.showcase_checked = True
 
     async def on_ready(self):
         guild = self.get_guild(self.settings.guild_id)
