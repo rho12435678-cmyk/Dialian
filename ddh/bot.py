@@ -17,6 +17,7 @@ from ddh.invite_event import InviteEvent, InviteEventView, KEY as INVITE_KEY
 from ddh.notices import CHAT_GUIDE_KEY, OWNER_NOTICES_KEY, publish_due
 from ddh.operations import Operations, private_channel
 from ddh.security import configure_security
+from ddh.showcase import KEY as SHOWCASE_KEY, install_showcase, showcase_status
 from ddh.server import UserError, channel_for, is_admin, preflight, provision, require_guild, roles_for
 from ddh.store import Store, utcnow
 from ddh.tickets import Tickets
@@ -330,6 +331,7 @@ class DDHCommands(app_commands.Group):
         details = f"\n최근 보안 오류: {failure}" if failure else ""
         if interaction.user.id == interaction.guild.owner_id:
             details += f"\n모델링 확장: {await modeling_status(interaction.guild, self.bot.store)}"
+            details += f"\n모델 쇼케이스: {await showcase_status(interaction.guild, self.bot.store)}"
             details += f"\n실행 코드: {(self.bot.release_sha or '확인 불가')[:12]}"
         if interaction.user.id == interaction.guild.owner_id:
             verification_error = await self.bot.store.get(
@@ -458,6 +460,12 @@ class Dialian(discord.Client):
                 log.exception("DDH modeling upgrade pending")
                 reason = str(exc) if isinstance(exc, UserError) else "권한·연결 확인 후 재시작 필요"
                 await self.store.set(guild.id, MODELING_KEY + ":error", reason)
+            try:
+                await install_showcase(self, guild)
+            except Exception as exc:
+                log.exception("DDH showcase setup pending")
+                reason = str(exc) if isinstance(exc, UserError) else "포럼·가이드 권한 확인 후 재시작 필요"
+                await self.store.set(guild.id, SHOWCASE_KEY + ":error", reason)
             try:
                 await self.invite_event.tick(guild)
             except Exception:

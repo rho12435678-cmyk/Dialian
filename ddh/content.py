@@ -3,6 +3,7 @@ import discord
 
 from ddh.blueprint import CHANNELS, DESCRIPTION
 from ddh.verification import account_wait
+from ddh.showcase import CHANNEL as SHOWCASE_CHANNEL, add_link
 from ddh.server import UserError, channel_for
 
 ORANGE = 0xF39C12
@@ -121,6 +122,7 @@ async def guide(guild, store):
     card.add_field(name="🎫 개발자 지원 · 문의 · 신고", inline=False, value=(
         f"{await link('support_panel')}에서 접수하세요.\n"
         "계좌와 인증 코드는 공개하지 마세요."))
+    add_link(card, guild.get_channel(await store.get(guild.id, SHOWCASE_CHANNEL, 0)))
     return card
 
 

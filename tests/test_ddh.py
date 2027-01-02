@@ -31,6 +31,7 @@ from ddh.layout import LEGACY_MIGRATION_KEY, cosmetic_layout
 from ddh.notices import OWNER_NOTICES_KEY, due_date, publish_due
 from ddh.server import UserError, preflight, provision, roles_for
 from ddh.security import rule_trigger_type, specifications
+from ddh.showcase import CHANNEL as SHOWCASE_CHANNEL, NAME as SHOWCASE_NAME, install_showcase, showcase_status
 from ddh.store import Store
 from ddh.tickets import validate_payload
 from ddh.updates import RELEASE_NOTICES_KEY, RELEASE_SENT_KEY, publish_release, redact_legacy_release_links, release_embed
@@ -754,6 +755,75 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, {
             channel.id: channel.overwrites for channel in self.guild.channels
         })
+
+    async def test_showcase_gallery_permissions_links_and_single_delivery(self):
+        g, b = self.guild, self.bot
+        original = {c.id: (c.name, c.overwrites) for c in g.channels}
+        guide_message = await publish_guide(b, g)
+        with patch.object(b, "get_guild", return_value=g), patch.object(g, "create_forum", wraps=g.create_forum) as create:
+            await asyncio.gather(b.on_ready(), b.on_ready())
+            create.assert_awaited_once()
+            self.assertEqual(create.await_args.kwargs["default_layout"], discord.ForumLayoutType.gallery_view)
+        forum = await self.channel("model_showcase")
+        self.assertIsInstance(forum, discord.ForumChannel)
+        self.assertEqual(forum.category_id, (await self.channel("portfolio")).category_id)
+        self.assertEqual(forum.name, SHOWCASE_NAME)
+        self.assertIn("판매가", forum.topic)
+        self.assertTrue({"독점", "비독점", "판매종료", "판매중"} <= {t.name for t in forum.available_tags})
+        self.assertEqual(original, {c.id: (c.name, c.overwrites) for c in g.channels if c != forum})
+        self.assertEqual(await showcase_status(g, b.store), forum.mention)
+        self.assertFalse(forum.permissions_for(self.visitor).view_channel)
+        self.assertFalse(forum.permissions_for(g.member(91, [self.roles["developer"]])).view_channel)
+        buyer = forum.permissions_for(self.member)
+        self.assertTrue(buyer.view_channel and buyer.send_messages_in_threads)
+        self.assertFalse(buyer.send_messages)
+        self.assertFalse(forum.permissions_for(g.member(92, [self.roles["member"], self.roles["field:modeling"]])).send_messages)
+        for field in FIELDS:
+            seller = g.member(g.next_id(), [self.roles["member"], self.roles["developer"], self.roles["field:" + field]])
+            perms = forum.permissions_for(seller)
+            self.assertTrue(perms.view_channel and perms.send_messages and perms.attach_files and perms.send_messages_in_threads)
+            self.assertFalse(perms.manage_threads or perms.mention_everyone)
+        self.assertEqual(str(guide_message.embeds[0].to_dict()).count(forum.mention), 1)
+        self.assertIs(await publish_guide(b, g), guide_message)
+        self.assertEqual(str(guide_message.embeds[0].to_dict()).count(forum.mention), 1)
+        self.assertFalse((await self.channel("updates")).messages)
+        self.assertFalse((await self.channel("announcements")).messages)
+
+    async def test_showcase_resumes_interrupted_save_but_honors_later_manual_changes(self):
+        g, b = self.guild, self.bot
+        saved = b.store.set
+
+        async def interrupt(gid, key, value):
+            if key == SHOWCASE_CHANNEL:
+                raise RuntimeError("interrupted")
+            await saved(gid, key, value)
+
+        with patch.object(b.store, "set", side_effect=interrupt), self.assertRaises(RuntimeError):
+            await install_showcase(b, g)
+        created = next(c for c in g.channels if c.name == SHOWCASE_NAME)
+        await install_showcase(b, g)
+        self.assertIs(await self.channel("model_showcase"), created)
+        self.assertEqual(len([c for c in g.channels if c.name == SHOWCASE_NAME]), 1)
+        await created.edit(name="직접 편집", topic="직접 작성")
+        await install_showcase(b, g)
+        self.assertEqual((created.name, created.topic), ("직접 편집", "직접 작성"))
+        await created.delete()
+        await install_showcase(b, g)
+        self.assertFalse(any(c.name == SHOWCASE_NAME for c in g.channels))
+        self.assertIn("확인", await showcase_status(g, b.store))
+
+    async def test_showcase_rejects_unrelated_forum_and_role_conflicts(self):
+        g, b = self.guild, self.bot
+        custom = await g.create_forum(SHOWCASE_NAME, topic="직접 만든 채널")
+        with self.assertRaises(UserError):
+            await install_showcase(b, g)
+        self.assertEqual(custom.topic, "직접 만든 채널")
+        self.assertIsNone(await b.store.get(g.id, SHOWCASE_CHANNEL))
+        await custom.delete()
+        await b.store.set(g.id, "role:developer", self.roles["member"].id)
+        with self.assertRaises(UserError):
+            await install_showcase(b, g)
+        self.assertFalse(any(c.name == SHOWCASE_NAME for c in g.channels))
 
     async def test_public_permission_matrix_uses_discord_resolution(self):
         general = await self.channel("general")
