@@ -4,7 +4,7 @@ from copy import deepcopy
 import discord
 
 from ddh.channels import fetch_supported_channels
-from ddh.server import UserError, require_guild, roles_for, unsafe_role_permissions
+from ddh.server import UserError, require_guild, unsafe_role_permissions
 
 CHANNEL = "channel:model_showcase"
 KEY = "owner:studio:model-showcase:v1"
@@ -26,32 +26,74 @@ TOPIC = (
 )
 
 
+ROLE_LABELS = {"member": "멤버", "developer": "개발자", "staff": "운영자", "admin": "관리자"}
+
+
+def showcase_roles(guild, state):
+    # This forum does not grant or modify guild roles. Validate the identities
+    # and the one permission which bypasses channel overwrites.
+    roles = {}
+    for key, label in ROLE_LABELS.items():
+        role = guild.get_role(state.get("role:" + key) or 0)
+        if not role:
+            raise UserError(f"{label} 역할 연결 ID 확인 필요 · 역할을 찾을 수 없습니다.")
+        if role.is_default():
+            raise UserError(f"{label} 역할에 서버 기본 역할이 연결되어 있습니다.")
+        if role.managed:
+            raise UserError(f"{label} 역할(ID {role.id})이 Discord 관리형 역할입니다.")
+        if key in ("member", "developer") and role.permissions.administrator:
+            raise UserError(f"{label} 역할(ID {role.id})에 Administrator 권한이 있어 게시 범위를 제한할 수 없습니다.")
+        for previous, other in roles.items():
+            # Staff and admin have the same moderation policy on this board.
+            if role.id == other.id and previous in ("member", "developer"):
+                raise UserError(f"{ROLE_LABELS[previous]}·{label} 역할이 같은 ID({role.id})에 연결되어 있습니다.")
+        roles[key] = role
+    if guild.default_role.permissions.administrator:
+        raise UserError("서버 기본 역할의 Administrator 권한으로 게시 범위를 제한할 수 없습니다.")
+    return roles
+
+
 def permissions(guild, roles):
     # In a forum Send Messages creates posts. Replies use Send Messages in Threads.
     member = roles["member"]
     developer = roles["developer"]
-    if (len({r.id for r in roles.values()}) != len(roles)
-            or any(r.managed or r.is_default() for r in roles.values())
-            or any(unsafe_role_permissions(r) for r in (member, developer))):
-        raise UserError("멤버·개발자·운영 역할 연결 및 권한 확인 필요")
+    # Discord only allows administrators to set MANAGE_ROLES overwrites on
+    # creation. Omit unnecessary bits the bot cannot set, never elevate it.
+    bot_perms = guild.me.guild_permissions
+    optional = {
+        "manage_roles": bot_perms.administrator,
+        "manage_webhooks": bot_perms.manage_webhooks,
+        "mention_everyone": bot_perms.mention_everyone,
+    }
+    for bit, supported in optional.items():
+        if not supported:
+            for role, label in ((guild.default_role, "서버 기본"), (member, "멤버"), (developer, "개발자")):
+                if getattr(role.permissions, bit):
+                    raise UserError(f"{label} 역할의 {bit} 권한을 쇼케이스에서 제한할 수 없습니다.")
     rules = {
         guild.default_role: discord.PermissionOverwrite(
             view_channel=False, send_messages=False, send_messages_in_threads=False,
             create_public_threads=False, create_private_threads=False, mention_everyone=False,
-            attach_files=False, embed_links=False, manage_threads=False, manage_messages=False),
+            attach_files=False, embed_links=False, manage_threads=False, manage_messages=False,
+            manage_channels=False, manage_roles=False, manage_webhooks=False),
         member: discord.PermissionOverwrite(
             view_channel=True, read_message_history=True, send_messages=False,
             send_messages_in_threads=True, add_reactions=True),
         # Developer by itself must never bypass verification.
         developer: discord.PermissionOverwrite(send_messages=True, attach_files=True, embed_links=True),
         guild.me: discord.PermissionOverwrite(
-            view_channel=True, read_message_history=True, manage_channels=True,
+            view_channel=True, read_message_history=True, manage_channels=True, manage_roles=True,
             send_messages=True, send_messages_in_threads=True, manage_threads=True),
     }
     for role in (roles["staff"], roles["admin"]):
         rules[role] = discord.PermissionOverwrite(
             view_channel=True, read_message_history=True, send_messages=False,
-            send_messages_in_threads=True, manage_messages=True, manage_threads=True)
+            send_messages_in_threads=True, manage_messages=True, manage_threads=True,
+            manage_channels=role.permissions.manage_channels, manage_roles=role.permissions.manage_roles)
+    for bit, supported in optional.items():
+        if not supported:
+            for overwrite in rules.values():
+                setattr(overwrite, bit, None)
     return rules
 
 
@@ -101,7 +143,7 @@ async def install_showcase(bot, guild):
             if (not isinstance(parent, discord.CategoryChannel)
                     or not isinstance(portfolio, discord.ForumChannel) or portfolio.category_id != parent.id):
                 raise UserError("작품집 카테고리와 포트폴리오 연결 확인 필요")
-            roles = await roles_for(guild, bot.store, keys=("member", "developer", "staff", "admin"))
+            roles = showcase_roles(guild, state)
             rules = permissions(guild, roles)
             matches = [c for c in channels.values() if c.name == NAME or getattr(c, "topic", None) == TOPIC]
             if matches:
@@ -129,11 +171,22 @@ async def install_showcase(bot, guild):
             await bot.store.set(guild.id, CHANNEL, forum.id)
         await link_guide(guild, state, channels, forum)
         await bot.store.set(guild.id, KEY, True)
+        if state.get(KEY + ":error"):
+            await bot.store.set(guild.id, KEY + ":error", None)
 
 
 async def showcase_status(guild, store):
     state = await store.settings(guild.id)
     forum = guild.get_channel(state.get(CHANNEL, 0))
     if state.get(KEY):
-        return forum.mention if isinstance(forum, discord.ForumChannel) else "채널 연결 확인 필요"
+        if not isinstance(forum, discord.ForumChannel):
+            return "채널 연결 확인 필요"
+        # Preserve the separate safeguards used when granting a role.
+        warnings = []
+        for key in ("member", "developer"):
+            role = guild.get_role(state.get("role:" + key) or 0)
+            risks = unsafe_role_permissions(role) if role else []
+            if risks:
+                warnings.append(f"{ROLE_LABELS[key]} 자동 지급 제한 ({', '.join(risks)})")
+        return " · ".join([forum.mention, *warnings])
     return state.get(KEY + ":error") or "준비 중"

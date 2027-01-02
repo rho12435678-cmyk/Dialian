@@ -812,6 +812,80 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(c.name == SHOWCASE_NAME for c in g.channels))
         self.assertIn("확인", await showcase_status(g, b.store))
 
+    async def test_showcase_checks_only_forum_access_without_relaxing_role_grants(self):
+        g, b, r = self.guild, self.bot, self.roles
+        await r["member"].edit(permissions=discord.Permissions(manage_events=True, mention_everyone=True))
+        await r["developer"].edit(permissions=discord.Permissions(
+            manage_channels=True, manage_messages=True, manage_threads=True,
+            manage_roles=True, manage_webhooks=True, view_audit_log=True))
+        await b.store.set(g.id, "role:admin", r["staff"].id)
+        before = {role.id: role.permissions.value for role in g.roles}
+        await install_showcase(b, g)
+        forum = await self.channel("model_showcase")
+        self.assertEqual({role.id: role.permissions.value for role in g.roles}, before)
+        self.assertIn("자동 지급 제한", await showcase_status(g, b.store))
+        seller = g.member(71, [r["member"], r["developer"]])
+        self.assertTrue(forum.permissions_for(seller).send_messages)
+        self.assertTrue(forum.permissions_for(self.member).send_messages_in_threads)
+        self.assertFalse(forum.permissions_for(self.member).send_messages)
+        for user in (self.member, seller):
+            for bit in ("manage_channels", "manage_messages", "manage_threads",
+                        "manage_roles", "manage_webhooks", "mention_everyone"):
+                self.assertFalse(getattr(forum.permissions_for(user), bit))
+        with self.assertRaisesRegex(UserError, "과도한 관리자"):
+            await verify_member(b, g, self.visitor.id)
+        self.assertNotIn(r["member"], self.visitor.roles)
+
+    async def test_showcase_blocks_administrator_and_unsafe_mappings_with_details(self):
+        g, b = self.guild, self.bot
+        await self.roles["developer"].edit(permissions=discord.Permissions(administrator=True))
+        with self.assertRaisesRegex(UserError, "개발자.*Administrator"):
+            await install_showcase(b, g)
+        await b.store.set(g.id, "role:developer", self.roles["member"].id)
+        with self.assertRaisesRegex(UserError, "멤버·개발자.*같은 ID"):
+            await install_showcase(b, g)
+        await b.store.set(g.id, "role:developer", g.id)
+        with self.assertRaisesRegex(UserError, "개발자.*기본 역할"):
+            await install_showcase(b, g)
+        await b.store.set(g.id, "role:developer", None)
+        with self.assertRaisesRegex(UserError, "개발자 역할 연결 ID"):
+            await install_showcase(b, g)
+        self.assertIsNone(await self.channel("model_showcase"))
+        self.assertFalse((await self.channel("updates")).messages)
+
+    async def test_showcase_nonadmin_does_not_request_unsupported_overwrites(self):
+        g, b = self.guild, self.bot
+        g.me.guild_permissions.administrator = False
+        g.me.guild_permissions.manage_webhooks = False
+        g.me.guild_permissions.mention_everyone = False
+        await install_showcase(b, g)
+        forum = await self.channel("model_showcase")
+        for rule in forum.overwrites.values():
+            self.assertIsNone(rule.manage_roles)
+            self.assertIsNone(rule.manage_webhooks)
+            self.assertIsNone(rule.mention_everyone)
+
+    async def test_showcase_233_retry_posts_both_notices_once(self):
+        from ddh.showcase import KEY
+        g, b = self.guild, self.bot
+        await b.store.set(g.id, STUDIO_KEY, True)
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
+        await b.store.set(g.id, KEY + ":error", "멤버·개발자·운영 역할 연결 및 권한 확인 필요")
+        await self.roles["developer"].edit(permissions=discord.Permissions(manage_threads=True))
+        promo = await g.create_text_channel("🔗・영구링크-permalink", overwrites={
+            self.roles["member"]: discord.PermissionOverwrite(view_channel=True),
+            g.me: discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                              send_messages=True, mention_everyone=True)})
+        b.fetch_invite = AsyncMock(return_value=SimpleNamespace(code=permalink.INVITE, guild=g))
+        with patch.object(b, "get_guild", return_value=g):
+            await b.on_ready()
+            await b.on_ready()
+        self.assertTrue(await b.store.get(g.id, KEY))
+        self.assertIsNone(await b.store.get(g.id, KEY + ":error"))
+        self.assertEqual(len((await self.channel("updates")).messages), 1)
+        self.assertEqual(len(promo.messages), 1)
+        self.assertEqual(promo.messages[0].content.count("@everyone"), 1)
+
     async def test_showcase_rejects_unrelated_forum_and_role_conflicts(self):
         g, b = self.guild, self.bot
         custom = await g.create_forum(SHOWCASE_NAME, topic="직접 만든 채널")

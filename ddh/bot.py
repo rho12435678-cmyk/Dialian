@@ -297,7 +297,7 @@ class DDHCommands(app_commands.Group):
         await reply(interaction, f"자동 공지 {'켜짐' if enabled else '꺼짐'} · "
                     f"한국 시간 {self.bot.settings.notice_hour}시 / {self.bot.settings.notice_interval_days}일 간격")
 
-    @app_commands.command(name="updates", description="업데이트 및 영구링크 소개글 게시 설정 (소개글만 전체 멘션 1회)")
+    @app_commands.command(name="updates", description="공지·소개글 설정 (켜면 미완료 쇼케이스 재시도, 소개글 전체 멘션 1회)")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def updates(self, interaction: discord.Interaction, enabled: bool):
@@ -309,8 +309,12 @@ class DDHCommands(app_commands.Group):
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.bot.update_lock:
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
+        if enabled and not await self.bot.store.get(interaction.guild.id, SHOWCASE_KEY):
+            await self.bot.prepare_showcase(interaction.guild)
         state = await self.bot.store.settings(interaction.guild.id)
         status = release_status(interaction.guild, state)
+        if enabled and not state.get(SHOWCASE_KEY):
+            status += " · " + await showcase_status(interaction.guild, self.bot.store)
         promo = intro_status(interaction.guild, state)
         await reply(interaction, f"{RELEASE_TITLE}\n업데이트 · {status}\n영구링크 소개글 · {promo}\n"
                     "이미 게시한 글은 다시 보내지 않습니다. 전체 멘션은 소개글에만 한 번 사용합니다.")
@@ -450,6 +454,19 @@ class Dialian(discord.Client):
             await self.store.set(guild.id, "security:last_error", None)
             return safeguards
 
+    async def prepare_showcase(self, guild):
+        try:
+            await install_showcase(self, guild)
+        except Exception as exc:
+            log.exception("DDH showcase setup pending")
+            if isinstance(exc, UserError):
+                reason = str(exc)
+            elif isinstance(exc, discord.HTTPException):
+                reason = f"Discord HTTP {exc.status} · 코드 {exc.code} · 포럼 생성 또는 가이드 수정 권한 확인"
+            else:
+                reason = f"{type(exc).__name__} · 서비스 로그 확인 필요"
+            await self.store.set(guild.id, SHOWCASE_KEY + ":error", reason)
+
     async def on_ready(self):
         guild = self.get_guild(self.settings.guild_id)
         if guild is None:
@@ -463,12 +480,7 @@ class Dialian(discord.Client):
                 log.exception("DDH modeling upgrade pending")
                 reason = str(exc) if isinstance(exc, UserError) else "권한·연결 확인 후 재시작 필요"
                 await self.store.set(guild.id, MODELING_KEY + ":error", reason)
-            try:
-                await install_showcase(self, guild)
-            except Exception as exc:
-                log.exception("DDH showcase setup pending")
-                reason = str(exc) if isinstance(exc, UserError) else "포럼·가이드 권한 확인 후 재시작 필요"
-                await self.store.set(guild.id, SHOWCASE_KEY + ":error", reason)
+            await self.prepare_showcase(guild)
             try:
                 await self.invite_event.tick(guild)
             except Exception:
