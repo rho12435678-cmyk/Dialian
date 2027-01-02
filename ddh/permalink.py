@@ -11,6 +11,7 @@ PREFIX = f"release:{EDITION}:permalink"
 SENT = PREFIX + ":sent"
 ERROR = PREFIX + ":error"
 INVITE = "epdYCYteGj"
+SHOWCASE_LINE = "🛍️ **모델 쇼케이스**  ·  DDH 승인 개발자가 직접 만든 모델의 이미지와 판매가를 보고 댓글로 문의하세요."
 INTRO = (
     "@everyone\n\n"
     "# 🎬 DDH | Dial Dev Hub\n"
@@ -22,11 +23,15 @@ INTRO = (
     "> 🧊 **Modeling**  ┃ 차량, 건축물, 소품 등 Roblox용 3D 모델 제작\n\n"
     "💬 **배움과 협업**  ·  작업 중 막힌 부분을 질문하고 함께할 개발자를 찾아보세요.\n"
     "📩 **커미션**  ·  포트폴리오에서 작가를 골라 세 분야의 맞춤 제작을 의뢰하세요.\n"
-    "🛍️ **모델 쇼케이스**  ·  DDH 승인 개발자가 직접 만든 모델의 이미지와 판매가를 보고 댓글로 문의하세요.\n\n"
+    f"{SHOWCASE_LINE}\n\n"
     "디자이너, 애니메이터, 모델러로 활동하고 싶다면 **개발자 신청**에서 여러 분야에 함께 지원할 수 있어요.\n\n"
     "🌐 **Join Dial Dev Hub**\n"
     f"🔗 https://discord.gg/{INVITE}"
 )
+
+
+# Keep the partner copy usable while the sales forum is still being set up.
+INTRO_WITHOUT_FORUM = INTRO.replace(SHOWCASE_LINE + "\n", "")
 
 
 def destination(guild, state):
@@ -44,8 +49,8 @@ def destination(guild, state):
     return channel
 
 
-async def post_intro(bot, guild, state):
-    """Must be called under update_lock after the release post is confirmed."""
+async def prepare_intro(bot, guild, state):
+    """Check the second destination before announcing in either channel."""
     require_guild(guild, bot.settings)
     if state.get(SENT):
         return False
@@ -60,7 +65,7 @@ async def post_intro(bot, guild, state):
     if pending:
         after = datetime.fromisoformat(pending["start"])
         async for msg in channel.history(limit=None, after=after):
-            if msg.author.id == guild.me.id and msg.content == INTRO:
+            if msg.author.id == guild.me.id and msg.content in (INTRO, INTRO_WITHOUT_FORUM):
                 await bot.store.set(guild.id, SENT, msg.id)
                 return False
     if not permissions.mention_everyone:
@@ -71,11 +76,21 @@ async def post_intro(bot, guild, state):
         raise UserError("기존 DDH 초대 링크가 만료되었거나 삭제되었습니다.") from exc
     if not invite.guild or invite.guild.id != guild.id or invite.code != INVITE:
         raise UserError("초대 링크의 대상이 DDH와 일치하지 않습니다.")
-    if not pending:
+    return channel
+
+
+async def post_intro(bot, guild, state, channel, *, showcase):
+    """Must be called under update_lock after the release post is confirmed."""
+    require_guild(guild, bot.settings)
+    if state.get(SENT) or not channel:
+        return False
+    if destination(guild, state).id != channel.id:
+        raise UserError("영구링크 채널이 변경되어 전송을 보류했습니다.")
+    if not state.get(PREFIX + ":pending"):
         start = datetime.now(timezone.utc) - timedelta(minutes=1)
         await bot.store.set(guild.id, PREFIX + ":pending", {"channel": channel.id, "start": start.isoformat()})
     message = await channel.send(
-        content=INTRO,
+        content=INTRO if showcase else INTRO_WITHOUT_FORUM,
         allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False, replied_user=False),
     )
     await bot.store.set(guild.id, SENT, message.id)

@@ -21,7 +21,7 @@ from ddh.showcase import KEY as SHOWCASE_KEY, install_showcase, showcase_status
 from ddh.server import UserError, channel_for, is_admin, preflight, provision, require_guild, roles_for
 from ddh.store import Store, utcnow
 from ddh.tickets import Tickets
-from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release, release_announcements_allowed, release_status, intro_status, RELEASE_TITLE
+from ddh.updates import RELEASE_ERROR, RELEASE_SENT_KEY, RELEASE_NOTICES_KEY, deployed_revision, publish_release, release_announcements_allowed, release_status, intro_status, RELEASE_TITLE
 from ddh.verification import verify_member
 from ddh.views import RulesView, SupportView, TicketActions, close_now, reply, report_error
 from ddh.visibility import apply_visibility
@@ -311,8 +311,15 @@ class DDHCommands(app_commands.Group):
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
         if enabled and not await self.bot.store.get(interaction.guild.id, SHOWCASE_KEY):
             await self.bot.prepare_showcase(interaction.guild)
+        if enabled:
+            try:
+                await publish_release(self.bot, interaction.guild)
+            except (UserError, discord.HTTPException):
+                log.exception("DDH update announcement pending; will retry")
         state = await self.bot.store.settings(interaction.guild.id)
         status = release_status(interaction.guild, state)
+        if enabled and not state.get(RELEASE_SENT_KEY) and state.get(RELEASE_ERROR):
+            status = state[RELEASE_ERROR]
         if enabled and not state.get(SHOWCASE_KEY):
             status += " · " + await showcase_status(interaction.guild, self.bot.store)
         promo = intro_status(interaction.guild, state)
@@ -336,6 +343,8 @@ class DDHCommands(app_commands.Group):
             failure = await self.bot.store.get(interaction.guild.id, "security:last_error")
         details = f"\n최근 보안 오류: {failure}" if failure else ""
         if interaction.user.id == interaction.guild.owner_id:
+            if updates == "게시 대기" and state.get(RELEASE_ERROR):
+                updates = state[RELEASE_ERROR]
             details += f"\n모델링 확장: {await modeling_status(interaction.guild, self.bot.store)}"
             details += f"\n모델 쇼케이스: {await showcase_status(interaction.guild, self.bot.store)}"
             details += f"\n영구링크 소개글: {intro_status(interaction.guild, state)}"

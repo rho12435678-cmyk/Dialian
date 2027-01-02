@@ -1149,6 +1149,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_explicit_pause_and_owner_switch_survive_restart(self):
+        await self.add_permalink()
         self.bot.release_sha = "1" * 40
         pending = {"revision": self.bot.release_sha, "nonce": "a" * 24}
         await self.bot.store.set(self.guild.id, "release:pending", pending)
@@ -1166,7 +1167,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         with patch("ddh.bot.reply", new_callable=AsyncMock):
             await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
             await group.updates.callback(group, interaction, enabled=True)
-        self.assertTrue(await publish_release(self.bot, self.guild))
+        self.assertEqual(len(channel.messages), 1)
         self.assertFalse(await publish_release(self.bot, self.guild))
         with patch("ddh.bot.reply", new_callable=AsyncMock):
             await group.updates.callback(group, interaction, enabled=False)
@@ -1237,6 +1238,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await bot.store.get(g.id, RELEASE_SENT_KEY), 123)
 
     async def test_approved_showcase_edition_waits_and_never_reposts_old_news(self):
+        await self.add_permalink()
         from ddh.blueprint import MODELING_KEY
         from ddh.updates import release_status
         b, g = self.bot, self.guild
@@ -1284,12 +1286,78 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
+        return await self.add_permalink()
+
+    async def add_permalink(self):
         self.bot.fetch_invite = AsyncMock(return_value=SimpleNamespace(code=permalink.INVITE, guild=self.guild))
         return await self.guild.create_text_channel("🔗・영구링크-permalink", overwrites={
             self.guild.default_role: discord.PermissionOverwrite(view_channel=False),
             self.roles["member"]: discord.PermissionOverwrite(view_channel=True, read_message_history=True),
             self.guild.me: discord.PermissionOverwrite(view_channel=True, read_message_history=True,
                                                        send_messages=True, mention_everyone=True)})
+
+    async def test_paired_release_checks_both_channels_before_posting(self):
+        b, g = self.bot, self.guild
+        promo = await self.prepare_intro()
+        updates = await self.channel("updates")
+        with patch.object(promo, "permissions_for", return_value=discord.Permissions.none()):
+            self.assertFalse(await publish_release(b, g))
+            self.assertIn("열람 권한", intro_status(g, await b.store.settings(g.id)))
+        self.assertFalse(updates.messages)
+        b.fetch_invite.return_value.guild = Guild(g.id + 1)
+        self.assertFalse(await publish_release(b, g))
+        self.assertFalse(updates.messages)
+        self.assertFalse(promo.messages)
+        b.fetch_invite.return_value.guild = g
+        self.assertTrue(await publish_release(b, g))
+        self.assertEqual((len(updates.messages), len(promo.messages)), (1, 1))
+
+    async def test_blocked_showcase_announces_only_available_services_once(self):
+        from ddh.showcase import KEY
+        b, g = self.bot, self.guild
+        await b.store.set(g.id, STUDIO_KEY, True)
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
+        await b.store.set(g.id, "role:developer", self.roles["member"].id)
+        promo = await self.add_permalink()
+        updates = await self.channel("updates")
+        with patch.object(b, "get_guild", return_value=g):
+            await b.on_ready()
+            await b.on_ready()
+        self.assertIn("같은 ID", await b.store.get(g.id, KEY + ":error"))
+        self.assertFalse(await b.store.get(g.id, KEY))
+        self.assertEqual((len(updates.messages), len(promo.messages)), (1, 1))
+        card = updates.messages[0].embeds[0]
+        self.assertIn("모델링", card.title)
+        self.assertIn("준비 중", card.fields[1].name)
+        self.assertNotIn("판매중", str(card.to_dict()))
+        self.assertNotIn("쇼케이스", promo.messages[0].content)
+        self.assertIn("Modeling", promo.messages[0].content)
+        self.assertEqual(promo.messages[0].content.count("@everyone"), 1)
+        await b.store.set(g.id, "role:developer", self.roles["developer"].id)
+        await install_showcase(b, g)
+        self.assertFalse(await publish_release(b, g))
+        self.assertEqual((len(updates.messages), len(promo.messages)), (1, 1))
+
+    async def test_intro_recovery_after_showcase_state_changes(self):
+        from ddh.showcase import KEY
+        b, g = self.bot, self.guild
+        promo = await self.add_permalink()
+        await b.store.set(g.id, STUDIO_KEY, True)
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
+        await b.store.set(g.id, KEY + ":error", "역할 확인 필요")
+        save = b.store.set
+
+        async def lose_ack(gid, key, value):
+            if key == permalink.SENT:
+                raise RuntimeError("lost confirmation")
+            await save(gid, key, value)
+
+        with patch.object(b.store, "set", side_effect=lose_ack), self.assertRaises(RuntimeError):
+            await publish_release(b, g)
+        await install_showcase(b, g)
+        self.assertFalse(await publish_release(b, g))
+        self.assertEqual(len(promo.messages), 1)
+        self.assertEqual(await b.store.get(g.id, permalink.SENT), promo.messages[0].id)
 
     async def test_release_and_copyable_intro_only_ping_in_permalink(self):
         channel = await self.prepare_intro()
@@ -1363,6 +1431,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await b.store.get(g.id, permalink.SENT), channel.messages[0].id)
 
     async def test_update_release_announces_once_per_edition_silently(self):
+        await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1381,6 +1450,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.bot.release_sha, str(channel.messages[0].embeds[0].to_dict()))
 
     async def test_release_recovers_without_duplicate_when_db_save_fails(self):
+        await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1397,6 +1467,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_retires_old_signup_panel_preserving_actual_release_posts(self):
+        await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1417,6 +1488,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_old_release_links_are_redacted_without_touching_other_notices(self):
+        await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1446,6 +1518,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_bot_startup_posts_release_without_slash_command(self):
+        await self.add_permalink()
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
         self.bot.release_sha = "b" * 40
@@ -1458,6 +1531,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
     async def test_update_waits_for_send_permission_without_changing_member_perms(self):
+        await self.add_permalink()
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
