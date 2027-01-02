@@ -12,6 +12,7 @@ from pathlib import Path
 
 import discord
 
+from ddh import permalink
 from ddh.blueprint import MODELING_KEY, STUDIO_KEY
 from ddh.showcase import KEY as SHOWCASE_KEY, CHANNEL as SHOWCASE_CHANNEL
 from ddh.server import UserError, channel_for, require_guild, roles_for
@@ -54,9 +55,9 @@ def release_enabled(state):
     return release_announcements_allowed() and state.get(RELEASE_NOTICES_KEY, RELEASE_ID == APPROVED_EDITION)
 
 
-def release_status(guild, state):
+def release_status(guild, state, *, check_sent=True):
     """Check prerequisites without modifying roles, channels, or any prior release."""
-    if state.get(RELEASE_SENT_KEY):
+    if check_sent and state.get(RELEASE_SENT_KEY):
         return "게시 완료"
     if not release_enabled(state):
         return "꺼짐"
@@ -168,46 +169,77 @@ async def redact_legacy_release_links(bot, guild):
     return count
 
 
+def intro_status(guild, state):
+    if state.get(permalink.SENT):
+        return "게시 완료"
+    if not release_enabled(state):
+        return "꺼짐"
+    if not state.get(RELEASE_SENT_KEY):
+        return "업데이트 공지 대기"
+    ready = release_status(guild, state, check_sent=False)
+    return (state.get(permalink.ERROR) or ready) if ready == "게시 대기" else ready
+
+
 async def publish_release(bot, guild):
-    """Post this owner-authorized edition once, notifying only the verified member role."""
+    """Post the update and the matching introduction once each, in that order."""
     require_guild(guild, bot.settings)
     async with bot.update_lock:
         state = await bot.store.settings(guild.id)
-        if release_status(guild, state) != "게시 대기":
+        if not release_enabled(state):
             return False
-        channel = await channel_for(guild, bot.store, 'updates')
-        if not isinstance(channel, discord.TextChannel):
-            raise UserError("업데이트 공지 채널 연결을 확인해 주세요.")
-        permissions = channel.permissions_for(guild.me)
-        if not (permissions.view_channel and permissions.read_message_history
-                and permissions.send_messages and permissions.embed_links):
-            raise UserError("업데이트 채널에서 Dialian의 보기·기록 읽기·메시지 전송·임베드·멘션 권한을 확인해 주세요.")
-        pending_key = f'release:{RELEASE_ID}:started'
-        started = await bot.store.get(guild.id, pending_key)
-        if not started:
-            started = datetime.now(timezone.utc).isoformat()
-            await bot.store.set(guild.id, pending_key, started)
-        marker = f'Dial Dev Hub · Dialian v{RELEASE_ID}'
-        async for message in channel.history(limit=None, after=datetime.fromisoformat(started)):
-            if message.author.id == guild.me.id and any(card.footer.text == marker for card in message.embeds):
-                await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
+        sent = False
+        if not state.get(RELEASE_SENT_KEY):
+            if release_status(guild, state) != "게시 대기":
                 return False
-        member = (await roles_for(guild, bot.store, keys=('member',)))['member']
-        if member.is_default() or member.managed:
-            raise UserError('업데이트를 받을 멤버 역할 설정을 확인해 주세요.')
-        if not channel.permissions_for(member).view_channel:
-            raise UserError("멤버 역할이 업데이트 채널을 볼 수 없습니다. 기존 권한을 확인해 주세요.")
-        if not (member.mentionable or permissions.mention_everyone):
-            raise UserError('업데이트 채널에서 Dialian에 멤버 역할 멘션 권한이 필요합니다.')
-        links = {}
-        for key in ("model_showcase", "commission_panel", "support_panel"):
-            target = guild.get_channel(state["channel:" + key])
-            if not target or not target.permissions_for(member).view_channel:
-                return False
-            links[key] = target.mention
-        message = await channel.send(content=member.mention,
-            embed=release_embed(marker=marker, links=links),
-            allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[member], replied_user=False))
-        await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
-        log.info('DDH release %s sent to updates channel', RELEASE_ID)
-        return True
+            sent = await _post_update(bot, guild, state)
+            state = await bot.store.settings(guild.id)
+        if RELEASE_ID != permalink.EDITION or state.get(permalink.SENT) or not state.get(RELEASE_SENT_KEY):
+            return sent
+        # The edition may already have been posted by 2.3.2. Backfill only the missing intro.
+        if release_status(guild, state, check_sent=False) != "게시 대기":
+            return sent
+        try:
+            posted = await permalink.post_intro(bot, guild, state)
+        except (UserError, discord.HTTPException) as exc:
+            error = str(exc) if isinstance(exc, UserError) else f"영구링크 공지 전송 오류 · Discord HTTP {exc.status}"
+            if state.get(permalink.ERROR) != error:
+                await bot.store.set(guild.id, permalink.ERROR, error)
+            return sent
+        return sent or posted
+
+
+async def _post_update(bot, guild, state):
+    channel = await channel_for(guild, bot.store, 'updates')
+    if not isinstance(channel, discord.TextChannel):
+        raise UserError("업데이트 공지 채널 연결을 확인해 주세요.")
+    permissions = channel.permissions_for(guild.me)
+    if not (permissions.view_channel and permissions.read_message_history
+            and permissions.send_messages and permissions.embed_links):
+        raise UserError("업데이트 채널에서 Dialian의 보기·기록 읽기·메시지 전송·임베드 권한을 확인해 주세요.")
+    pending_key = f'release:{RELEASE_ID}:started'
+    started = await bot.store.get(guild.id, pending_key)
+    if not started:
+        started = datetime.now(timezone.utc).isoformat()
+        await bot.store.set(guild.id, pending_key, started)
+    marker = f'Dial Dev Hub · Dialian v{RELEASE_ID}'
+    async for message in channel.history(limit=None, after=datetime.fromisoformat(started)):
+        if message.author.id == guild.me.id and any(card.footer.text == marker for card in message.embeds):
+            await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
+            return False
+    member = (await roles_for(guild, bot.store, keys=('member',)))['member']
+    if member.is_default() or member.managed:
+        raise UserError('업데이트를 받을 멤버 역할 설정을 확인해 주세요.')
+    if not channel.permissions_for(member).view_channel:
+        raise UserError("멤버 역할이 업데이트 채널을 볼 수 없습니다. 기존 권한을 확인해 주세요.")
+    links = {}
+    for key in ("model_showcase", "commission_panel", "support_panel"):
+        target = guild.get_channel(state["channel:" + key])
+        if not target or not target.permissions_for(member).view_channel:
+            return False
+        links[key] = target.mention
+    message = await channel.send(silent=True,
+        embed=release_embed(marker=marker, links=links),
+        allowed_mentions=discord.AllowedMentions.none())
+    await bot.store.set(guild.id, RELEASE_SENT_KEY, message.id)
+    log.info('DDH release %s sent to updates channel', RELEASE_ID)
+    return True

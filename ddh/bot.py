@@ -21,7 +21,7 @@ from ddh.showcase import KEY as SHOWCASE_KEY, install_showcase, showcase_status
 from ddh.server import UserError, channel_for, is_admin, preflight, provision, require_guild, roles_for
 from ddh.store import Store, utcnow
 from ddh.tickets import Tickets
-from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release, release_announcements_allowed, release_status, RELEASE_TITLE
+from ddh.updates import RELEASE_NOTICES_KEY, deployed_revision, publish_release, release_announcements_allowed, release_status, intro_status, RELEASE_TITLE
 from ddh.verification import verify_member
 from ddh.views import RulesView, SupportView, TicketActions, close_now, reply, report_error
 from ddh.visibility import apply_visibility
@@ -297,7 +297,7 @@ class DDHCommands(app_commands.Group):
         await reply(interaction, f"자동 공지 {'켜짐' if enabled else '꺼짐'} · "
                     f"한국 시간 {self.bot.settings.notice_hour}시 / {self.bot.settings.notice_interval_days}일 간격")
 
-    @app_commands.command(name="updates", description="이번 업데이트 공지 자동 게시 켜기·끄기 (멤버 역할 1회 멘션)")
+    @app_commands.command(name="updates", description="업데이트 및 영구링크 소개글 게시 설정 (소개글만 전체 멘션 1회)")
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     async def updates(self, interaction: discord.Interaction, enabled: bool):
@@ -311,9 +311,9 @@ class DDHCommands(app_commands.Group):
             await self.bot.store.set(interaction.guild.id, RELEASE_NOTICES_KEY, enabled)
         state = await self.bot.store.settings(interaction.guild.id)
         status = release_status(interaction.guild, state)
-        info = "이미 게시해 다시 보내지 않습니다." if status == "게시 완료" else (
-            "적용 완료 후 멤버 역할을 한 번 멘션합니다." if enabled else "재시작 후에도 꺼진 상태를 유지합니다.")
-        await reply(interaction, f"{RELEASE_TITLE}\n{status} · {info}")
+        promo = intro_status(interaction.guild, state)
+        await reply(interaction, f"{RELEASE_TITLE}\n업데이트 · {status}\n영구링크 소개글 · {promo}\n"
+                    "이미 게시한 글은 다시 보내지 않습니다. 전체 멘션은 소개글에만 한 번 사용합니다.")
 
     @app_commands.command(name="status", description="Dialian 연결·구성 상태 확인")
     @app_commands.guild_only()
@@ -322,7 +322,8 @@ class DDHCommands(app_commands.Group):
         ready = await self.bot.store.get(interaction.guild.id, "setup_complete", False)
         notices = await self.bot.store.get(interaction.guild.id, OWNER_NOTICES_KEY, False)
         chat = await self.bot.store.get(interaction.guild.id, CHAT_GUIDE_KEY, True)
-        updates = release_status(interaction.guild, await self.bot.store.settings(interaction.guild.id))
+        state = await self.bot.store.settings(interaction.guild.id)
+        updates = release_status(interaction.guild, state)
         studio = await self.bot.store.get(interaction.guild.id, STUDIO_KEY, False)
         security = await self.bot.store.get(interaction.guild.id, "security_complete", False)
         news_pending = await self.bot.store.get(interaction.guild.id, "news_format_pending", False)
@@ -333,6 +334,7 @@ class DDHCommands(app_commands.Group):
         if interaction.user.id == interaction.guild.owner_id:
             details += f"\n모델링 확장: {await modeling_status(interaction.guild, self.bot.store)}"
             details += f"\n모델 쇼케이스: {await showcase_status(interaction.guild, self.bot.store)}"
+            details += f"\n영구링크 소개글: {intro_status(interaction.guild, state)}"
             details += f"\n실행 코드: {(self.bot.release_sha or '확인 불가')[:12]}"
         if interaction.user.id == interaction.guild.owner_id:
             verification_error = await self.bot.store.get(

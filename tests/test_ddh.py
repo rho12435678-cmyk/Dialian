@@ -13,7 +13,7 @@ import discord
 
 from config import Settings
 from ddh.activity import repair_activity, FORUM_KEYS
-from ddh import __version__
+from ddh import __version__, permalink
 from ddh.announcements import protect_announcement_channels
 from ddh.backups import backup, restore_dry_run, verify_snapshot
 from ddh.directory import PUBLIC, split_commands
@@ -34,7 +34,7 @@ from ddh.security import rule_trigger_type, specifications
 from ddh.showcase import CHANNEL as SHOWCASE_CHANNEL, NAME as SHOWCASE_NAME, install_showcase, showcase_status
 from ddh.store import Store
 from ddh.tickets import validate_payload
-from ddh.updates import RELEASE_NOTICES_KEY, RELEASE_SENT_KEY, publish_release, redact_legacy_release_links, release_embed
+from ddh.updates import intro_status, RELEASE_NOTICES_KEY, RELEASE_SENT_KEY, publish_release, redact_legacy_release_links, release_embed
 from ddh.views import ReportModal, RulesView, SupportView, TicketActions, TicketModal
 from fakes import Guild, Text
 
@@ -1185,7 +1185,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(await asyncio.gather(publish_release(b, g), publish_release(b, g))), 1)
         self.assertEqual(len(channel.messages), 1)
         message = channel.messages[0]
-        self.assertEqual(message.content, self.roles["member"].mention)
+        self.assertFalse(message.content)
         card = message.embeds[0]
         self.assertNotIn("2.3", card.title)
         self.assertIn("모델링", card.title)
@@ -1206,7 +1206,89 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(release_enabled({}))
             self.assertTrue(release_enabled({RELEASE_NOTICES_KEY: True}))
 
-    async def test_update_release_announces_once_per_edition_with_member_ping(self):
+    async def prepare_intro(self):
+        await install_showcase(self.bot, self.guild)
+        await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
+        await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
+        self.bot.fetch_invite = AsyncMock(return_value=SimpleNamespace(code=permalink.INVITE, guild=self.guild))
+        return await self.guild.create_text_channel("🔗・영구링크-permalink", overwrites={
+            self.guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            self.roles["member"]: discord.PermissionOverwrite(view_channel=True, read_message_history=True),
+            self.guild.me: discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                                       send_messages=True, mention_everyone=True)})
+
+    async def test_release_and_copyable_intro_only_ping_in_permalink(self):
+        channel = await self.prepare_intro()
+        old = await channel.send(content="Dial의 기존 글")
+        old.author = self.guild.member(self.guild.owner_id)
+        updates = await self.channel("updates")
+        with patch.object(channel, "send", wraps=channel.send) as send:
+            await asyncio.gather(*(publish_release(self.bot, self.guild) for _ in range(3)))
+        self.assertEqual(len(updates.messages), 1)
+        self.assertFalse(updates.messages[0].content)
+        self.assertEqual(len(channel.messages), 2)
+        self.assertEqual(old.content, "Dial의 기존 글")
+        self.assertEqual(channel.messages[-1].content, permalink.INTRO)
+        self.assertEqual(permalink.INTRO.count("@everyone"), 1)
+        self.assertLess(len(permalink.INTRO), 2000)
+        for phrase in ("GFX", "Animation", "Modeling", "모델러", "쇼케이스", "discord.gg/"):
+            self.assertIn(phrase, permalink.INTRO)
+        self.assertEqual(send.await_args.kwargs["allowed_mentions"].to_dict(), {"parse": ["everyone"]})
+        self.assertEqual(intro_status(self.guild, await self.bot.store.settings(self.guild.id)), "게시 완료")
+        self.assertEqual(self.bot.fetch_invite.await_count, 1)
+
+    async def test_permalink_after_old_release_respects_pause_target_permissions_and_invite(self):
+        channel = await self.prepare_intro()
+        g, b = self.guild, self.bot
+        await b.store.set(g.id, RELEASE_SENT_KEY, 321)
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, False)
+        self.assertFalse(await publish_release(b, g))
+        b.fetch_invite.assert_not_awaited()
+        await b.store.set(g.id, RELEASE_NOTICES_KEY, True)
+        dup = await g.create_text_channel("영구링크-permalink")
+        self.assertFalse(await publish_release(b, g))
+        self.assertIn("중복", intro_status(g, await b.store.settings(g.id)))
+        await dup.delete()
+        original = channel.permissions_for
+
+        def restricted(who):
+            flags = original(who)
+            if who.id == g.me.id:
+                flags.mention_everyone = False
+            return flags
+
+        with patch.object(channel, "permissions_for", side_effect=restricted):
+            self.assertFalse(await publish_release(b, g))
+            self.assertIn("멘션 권한", intro_status(g, await b.store.settings(g.id)))
+        b.fetch_invite.assert_not_awaited()
+        b.fetch_invite.return_value.guild = Guild(g.id + 1)
+        self.assertFalse(await publish_release(b, g))
+        self.assertIn("일치", intro_status(g, await b.store.settings(g.id)))
+        self.assertFalse(channel.messages)
+        b.fetch_invite.return_value.guild = g
+        self.assertTrue(await publish_release(b, g))
+        self.assertEqual(len(channel.messages), 1)
+        self.assertFalse((await self.channel("updates")).messages)
+        self.assertEqual(await b.store.get(g.id, RELEASE_SENT_KEY), 321)
+
+    async def test_intro_recovery_does_not_repeat_everyone_ping(self):
+        channel = await self.prepare_intro()
+        g, b = self.guild, self.bot
+        save = b.store.set
+
+        async def fail_once(gid, key, value):
+            if key == permalink.SENT:
+                raise RuntimeError("lost confirmation")
+            await save(gid, key, value)
+
+        with patch.object(b.store, "set", side_effect=fail_once), self.assertRaises(RuntimeError):
+            await publish_release(b, g)
+        self.assertFalse(await publish_release(b, g))
+        self.assertEqual(len(channel.messages), 1)
+        self.assertEqual(len((await self.channel("updates")).messages), 1)
+        self.assertEqual(await b.store.get(g.id, permalink.SENT), channel.messages[0].id)
+
+    async def test_update_release_announces_once_per_edition_silently(self):
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1218,9 +1300,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await publish_release(self.bot, self.guild))
         self.assertEqual(len(channel.messages), 1)
         member = (await roles_for(self.guild, self.bot.store))['member']
-        self.assertEqual(channel.messages[0].content, member.mention)
+        self.assertFalse(channel.messages[0].content)
         self.assertNotIn(member.mention, channel.messages[0].embeds[0].description)
-        self.assertEqual(send.call_args.kwargs['allowed_mentions'].to_dict(), {'parse': [], 'roles': [member.id]})
+        self.assertEqual(send.call_args.kwargs['allowed_mentions'].to_dict(), {'parse': []})
+        self.assertTrue(send.call_args.kwargs['silent'])
         self.assertNotIn(self.bot.release_sha, str(channel.messages[0].embeds[0].to_dict()))
 
     async def test_release_recovers_without_duplicate_when_db_save_fails(self):
@@ -1297,10 +1380,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
             await self.bot.on_ready()
         channel = await self.channel("updates")
         self.assertEqual(len(channel.messages), 1)
-        self.assertEqual(channel.messages[0].content, self.roles['member'].mention)
+        self.assertFalse(channel.messages[0].content)
 
     @patch("ddh.updates.RELEASE_ANNOUNCEMENTS_ALLOWED", True)
-    async def test_update_waits_for_ping_permission_without_changing_member_perms(self):
+    async def test_update_waits_for_send_permission_without_changing_member_perms(self):
         await install_showcase(self.bot, self.guild)
         await self.bot.store.set(self.guild.id, STUDIO_KEY, True)
         await self.bot.store.set(self.guild.id, RELEASE_NOTICES_KEY, True)
@@ -1312,7 +1395,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         # The fake bot role has Administrator; override the effective check to
         # exercise the real Discord bot role's permission-repair branch.
         with patch.object(channel, "permissions_for", return_value=discord.Permissions.none()):
-            with self.assertRaisesRegex(UserError, '멘션 권한'):
+            with self.assertRaisesRegex(UserError, '임베드 권한'):
                 await publish_release(self.bot, self.guild)
         self.assertEqual(channel.messages, [])
         self.assertTrue(await publish_release(self.bot, self.guild))

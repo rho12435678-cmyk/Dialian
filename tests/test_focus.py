@@ -117,7 +117,7 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(q.name, "소유자가 수정한 이름")
         updates = g.get_channel(await b.store.get(g.id, "channel:updates"))
         self.assertEqual(len(updates.messages), 1)
-        self.assertEqual(updates.messages[0].content, self.roles["member"].mention)
+        self.assertFalse(updates.messages[0].content)
         for key in ("guide", "commission_panel"):
             self.assertEqual(g.get_channel(await b.store.get(g.id, "channel:" + key)).messages, [])
 
@@ -267,7 +267,7 @@ class FocusTests(unittest.IsolatedAsyncioTestCase):
             await reform.callback(interaction, apply=True)
         self.assertEqual(len(updates.messages), 1)
         message = updates.messages[0]
-        self.assertEqual(message.content, self.roles["member"].mention)
+        self.assertFalse(message.content)
         card = message.embeds[0]
         self.assertEqual(len(card.fields), 4)
         self.assertLess(len(card), 6000)
